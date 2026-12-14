@@ -9,6 +9,8 @@
  */
 #include "pilot.h"
 #include "a7c2_open_gate_tables.h"
+#include "dsq_menu.h"
+#include "dsq_tables.h"
 
 #include <stdarg.h>
 #include <stdint.h>
@@ -34,9 +36,16 @@ static uint32_t g_libmpr_size;
 static int g_libmpr_present = 1;
 static int g_cp_patch_present = 1;
 
+/* appFw.so is modelled as another set of regions at a fake load base. */
+#define APPFW_BASE 0x10000000u
+#define APPFW_FIRST_SIZE 0x05000000u
+#define UIPC_PROBE_VA 0x00c64260u
+#define UIPC_STATUS_VA 0x00c64220u
+
 static int g_cp_writes;
 static int g_avcam_writes;
 static int g_libmpr_writes;
+static int g_appfw_writes;
 static int g_failures;
 static const char *g_config =
     "{\"mode\":\"4k\",\"family\":\"ntsc\",\"lcd\":true,\"settle_ms\":0,\"retries\":1,\"retry_ms\":1}";
@@ -90,11 +99,26 @@ static struct region *region_find(uint32_t addr, uint32_t len, uint32_t *off)
         }
     }
     if (!best) {
-        fprintf(stderr, "host: no CP region for 0x%08x+%u\n", addr, len);
+        fprintf(stderr, "host: no region for 0x%08x+%u\n", addr, len);
         return NULL;
     }
     *off = addr - best->addr;
     return best;
+}
+
+static struct region *region_peek(uint32_t addr, uint32_t len, uint32_t *off)
+{
+    int i;
+
+    for (i = 0; i < g_region_count; i++) {
+        struct region *r = &g_regions[i];
+
+        if (addr >= r->addr && (uint64_t)addr + len <= (uint64_t)r->addr + r->len) {
+            *off = addr - r->addr;
+            return r;
+        }
+    }
+    return NULL;
 }
 
 static PilotStatus host_cp_read(uint64_t addr, void *out, size_t len)
@@ -123,8 +147,24 @@ static PilotStatus cp_commit(uint64_t addr, const void *expected, const void *re
         return PILOT_STATUS_RANGE;
     if (expected && memcmp(r->data + off, expected, len) != 0)
         return PILOT_STATUS_CONFLICT;
-    memcpy(r->data + off, replacement, len);
-    g_cp_writes++;
+    if (memcmp(r->data + off, replacement, len) != 0) {
+        memcpy(r->data + off, replacement, len);
+        /* The CP handler stamps the status page on the first v4 write.  The
+         * probe flip/restore is a channel gesture, not an open-gate write. */
+        if (addr == UIPC_PROBE_VA) {
+            uint32_t st_off = 0;
+            struct region *st = region_find(UIPC_STATUS_VA, 4, &st_off);
+
+            if (st)
+                {
+                    static const uint8_t ptch[4] = { 0x48, 0x43, 0x54, 0x50 }; /* LE32 0x50544348 */
+
+                    memcpy(st->data + st_off, ptch, 4);
+                }
+        } else {
+            g_cp_writes++;
+        }
+    }
     return PILOT_STATUS_OK;
 }
 
@@ -137,6 +177,165 @@ PilotStatus host_cp_patch(uint64_t addr, const void *expected,
                           const void *replacement, size_t len)
 {
     return cp_commit(addr, expected, replacement, len);
+}
+
+/* ----------------------------------------------------------- appFw model */
+
+int aog_host_appfw_layout(uint64_t *base, uint64_t *first_size)
+{
+    if (!base || !first_size)
+        return -1;
+    *base = APPFW_BASE;
+    *first_size = APPFW_FIRST_SIZE;
+    return 0;
+}
+
+int aog_host_appfw_mapped(uint64_t va, uint32_t len, uint32_t want_foff)
+{
+    uint32_t off = 0;
+
+    if (va > UINT32_MAX || !region_find(APPFW_BASE + (uint32_t)va, len, &off))
+        return 0;
+    /* Every generated data/pointer entry uses VA = file offset + 0x10000. */
+    return want_foff == va - 0x10000u;
+}
+
+/* Regions are keyed by the fake absolute address (APPFW_BASE + VA), the same
+ * way Pilot hands c->base + va to memory_read/memory_patch on the camera. */
+static PilotStatus host_appfw_read(uintptr_t address, void *output, size_t length)
+{
+    if (address < APPFW_BASE || length == 0 || length > 4096)
+        return PILOT_STATUS_RANGE;
+    return host_cp_read((uint64_t)address, output, length);
+}
+
+static PilotStatus host_appfw_patch(uintptr_t address, const void *expected,
+                                    const void *replacement, size_t length)
+{
+    PilotStatus rc;
+
+    if (address < APPFW_BASE || length == 0 || length > 64)
+        return PILOT_STATUS_RANGE;
+    {
+        int cp_before = g_cp_writes;
+
+        rc = cp_commit((uint64_t)address, expected, replacement, length);
+        g_cp_writes = cp_before; /* appFw writes are counted separately */
+    }
+    if (rc == PILOT_STATUS_OK)
+        g_appfw_writes++;
+    return rc;
+}
+
+static uint64_t region_u64(uint32_t addr)
+{
+    uint32_t off = 0;
+    struct region *r = region_find(addr, 8, &off);
+    uint64_t v = 0;
+
+    if (r)
+        memcpy(&v, r->data + off, 8);
+    return v;
+}
+
+static void region_set_u64(uint32_t addr, uint64_t v)
+{
+    uint32_t off = 0;
+    struct region *r = region_find(addr, 8, &off);
+
+    if (r)
+        memcpy(r->data + off, &v, 8);
+}
+
+static uint32_t appfw_node_next = 0x04600000u;
+static uint64_t g_app_nodes[PB_N_TREE];
+
+static uint32_t appfw_u32(uint64_t addr)
+{
+    uint8_t raw[4];
+
+    if (host_appfw_read((uintptr_t)addr, raw, 4) != PILOT_STATUS_OK)
+        return 0;
+    return (uint32_t)raw[0] | ((uint32_t)raw[1] << 8) |
+           ((uint32_t)raw[2] << 16) | ((uint32_t)raw[3] << 24);
+}
+
+static uint32_t appfw_new_node(uint32_t key, uint32_t value)
+{
+    uint8_t node[0x28];
+    uint32_t va = appfw_node_next;
+
+    appfw_node_next += 0x40u;
+    memset(node, 0, sizeof(node));
+    memcpy(node + 0x20, &key, 4);
+    memcpy(node + 0x24, &value, 4);
+    region_new(APPFW_BASE + va, sizeof(node), node);
+    return APPFW_BASE + va;
+}
+
+static void build_appfw(void)
+{
+    uint32_t i;
+
+    appfw_node_next = 0x04600000u;
+    memset(g_app_nodes, 0, sizeof(g_app_nodes));
+    for (i = 0; i < PB_N_S0; i++)
+        region_new(APPFW_BASE + pb_s0[i].off, pb_s0[i].len, pb_s0[i].stock);
+    for (i = 0; i < PB_N_DS; i++)
+        region_new(APPFW_BASE + pb_ds[i].off, pb_ds[i].len, pb_ds[i].stock);
+    for (i = 0; i < PB_N_PTR; i++) {
+        uint64_t v = APPFW_BASE + (uint64_t)pb_ptr[i].old_target;
+
+        region_new(APPFW_BASE + pb_ptr[i].va, 8, (const uint8_t *)&v);
+    }
+    for (i = 0; i < PB_N_TREE; i++) {
+        const volatile struct pb_treev *t = &pb_trees[i];
+        uint32_t root_va = APPFW_BASE + t->va + 0x10u;
+        uint32_t ignored = 0;
+        uint64_t root;
+        uint64_t at;
+
+        if (!region_peek(root_va, 8, &ignored))
+            region_new(root_va, 8, NULL);
+        root = region_u64(root_va);
+        if (!root) {
+            root = appfw_new_node((uint32_t)t->key, (uint32_t)t->old);
+            g_app_nodes[i] = root;
+            region_set_u64(root_va, root);
+            continue;
+        }
+        at = root;
+        for (;;) {
+            uint8_t keybuf[4];
+            uint32_t key = 0;
+            uint64_t child;
+
+            host_appfw_read((uintptr_t)at + 0x20u, keybuf, 4);
+            memcpy(&key, keybuf, 4);
+            if (key == (uint32_t)t->key) {
+                g_app_nodes[i] = at;
+                break;
+            }
+            at += (t->key < (int)key) ? 0x10u : 0x18u;
+            child = region_u64((uint32_t)at);
+            if (!child) {
+                child = appfw_new_node((uint32_t)t->key, (uint32_t)t->old);
+                g_app_nodes[i] = child;
+                region_set_u64((uint32_t)at, child);
+                break;
+            }
+            at = child;
+        }
+    }
+}
+
+static int appfw_is(uint32_t va, const uint8_t *bytes, uint32_t len)
+{
+    uint8_t buf[32];
+
+    if (len > sizeof(buf) || host_appfw_read(APPFW_BASE + va, buf, len) != PILOT_STATUS_OK)
+        return 0;
+    return memcmp(buf, bytes, len) == 0;
 }
 
 /* --------------------------------------------------- av-cam / libmpr model */
@@ -197,8 +396,16 @@ static void build_cp(const struct aog_state *st, uint32_t record_mode)
     if (g_cp_patch_present) {
         uint32_t w;
 
-        for (w = 0; w < AOG_CP_WINDOW_COUNT; w++)
-            region_new(aog_cp_windows[w].va, aog_cp_windows[w].len, aog_cp_windows[w].sig);
+        for (w = 0; w < AOG_CP_WINDOW_COUNT; w++) {
+            /* The status page starts at zero on a real camera: only a real
+             * UIPC v4 write stamps it with 'PTCH'. */
+            if (strcmp(aog_cp_windows[w].id, "uipc-v4-status") == 0)
+                region_new(aog_cp_windows[w].va, aog_cp_windows[w].len, NULL);
+            else
+                region_new(aog_cp_windows[w].va, aog_cp_windows[w].len, aog_cp_windows[w].sig);
+        }
+        /* Cave-tail scratch word used to kick the v4 channel. */
+        region_new(UIPC_PROBE_VA, 4, NULL);
     }
 
     /* pointer chain: imager -> ctrl -> obj -> (count, ids, base) */
@@ -488,8 +695,10 @@ static PilotApi make_api(void)
     memset(&api, 0, sizeof(api));
     api.abi_version = PILOT_ABI_VERSION;
     api.struct_size = sizeof(PilotApi);
-    api.feature_flags = PILOT_FEATURE_LOG | PILOT_FEATURE_CP_MEMORY;
+    api.feature_flags = PILOT_FEATURE_LOG | PILOT_FEATURE_CP_MEMORY | PILOT_FEATURE_APPFW_MEMORY;
     api.time_utc = test_time_utc;
+    api.memory_read = host_appfw_read;
+    api.memory_patch = host_appfw_patch;
     api.file = &g_file_api;
     api.log = &g_log_api;
     api.mlog = &g_mlog_api;
@@ -506,6 +715,7 @@ static void run_module(const struct aog_state *st, uint32_t record_mode)
 
     build_cp(st, record_mode);
     build_enc(st->encoder);
+    build_appfw();
     aog_host_reset();
     memset(g_state_written, 0, sizeof(g_state_written));
     api = make_api();
@@ -804,6 +1014,148 @@ static void test_missing_libmpr(void)
     check_stock(st);
 }
 
+/* ------------------------------------------------------------ DSQ menu */
+
+static const char *g_cfg_dsq =
+    "{\"mode\":\"4k\",\"family\":\"ntsc\",\"dsq\":true,\"settle_ms\":0,\"retries\":1,\"retry_ms\":1}";
+
+static void dsq_check_state(int applied)
+{
+    uint32_t i;
+
+    for (i = 0; i < PB_N_S0; i++) {
+        if (pb_s0[i].kind != 1)
+            continue;
+        if (!appfw_is(pb_s0[i].off, applied ? pb_s0[i].changed : pb_s0[i].stock, pb_s0[i].len))
+            fail("DSQ seg0 site 0x%x is not %s", pb_s0[i].off, applied ? "applied" : "stock");
+    }
+    for (i = 0; i < PB_N_DS; i++) {
+        if (!pb_ds[i].kind)
+            continue;
+        if (!appfw_is(pb_ds[i].off, applied ? pb_ds[i].changed : pb_ds[i].stock, pb_ds[i].len))
+            fail("DSQ data site 0x%x is not %s", pb_ds[i].off, applied ? "applied" : "stock");
+    }
+    for (i = 0; i < PB_N_PTR; i++) {
+        uint64_t v = region_u64(APPFW_BASE + pb_ptr[i].va);
+
+        if (applied ? (v == APPFW_BASE + (uint64_t)pb_ptr[i].old_target) :
+                      (v != APPFW_BASE + (uint64_t)pb_ptr[i].old_target))
+            fail("DSQ pointer 0x%x is not %s", pb_ptr[i].va, applied ? "applied" : "stock");
+    }
+    for (i = 0; i < PB_N_TREE; i++) {
+        uint32_t v = appfw_u32(g_app_nodes[i] + 0x24u);
+        uint32_t want = applied ? (uint32_t)pb_trees[i].new : (uint32_t)pb_trees[i].old;
+
+        if (v != want)
+            fail("DSQ tree %u is 0x%x, expected 0x%x", i, v, want);
+    }
+}
+
+static void test_dsq_apply_putback(void)
+{
+    const struct aog_state *st = &aog_states[0][0];
+    PilotApi api;
+
+    printf("== DSQ menu apply, second run and put back\n");
+    g_config = g_cfg_dsq;
+    g_libmpr_present = 1;
+    g_cp_patch_present = 1;
+    build_cp(st, st->sensor->record->mode_id);
+    build_enc(st->encoder);
+    build_appfw();
+    aog_host_reset();
+    memset(g_state_written, 0, sizeof(g_state_written));
+    g_appfw_writes = g_cp_writes = g_avcam_writes = g_libmpr_writes = 0;
+    api = make_api();
+    (void)pilot_module_init(&api);
+    printf("  appfw writes: %d\n", g_appfw_writes);
+    if (g_appfw_writes == 0)
+        fail("dsq apply: no appFw write");
+    dsq_check_state(1);
+    if (strstr(g_state_written, "dsq=1") == NULL ||
+        strstr(g_state_written, "result=applied") == NULL)
+        fail("dsq apply: state.txt not applied");
+
+    g_appfw_writes = 0;
+    aog_host_reset();
+    api = make_api();
+    (void)pilot_module_init(&api);
+    printf("  appfw writes on second run: %d\n", g_appfw_writes);
+    if (g_appfw_writes != 0)
+        fail("dsq apply: second run wrote again");
+    dsq_check_state(1);
+
+    g_config = "{\"mode\":\"4k\",\"dsq\":\"putback\",\"settle_ms\":0,\"retries\":1,\"retry_ms\":1}";
+    g_appfw_writes = 0;
+    aog_host_reset();
+    api = make_api();
+    (void)pilot_module_init(&api);
+    printf("  appfw writes on put back: %d\n", g_appfw_writes);
+    if (g_appfw_writes == 0)
+        fail("dsq putback: no appFw write");
+    dsq_check_state(0);
+    if (strstr(g_state_written, "result=off") == NULL)
+        fail("dsq putback: state.txt not off");
+}
+
+static void test_dsq_only(void)
+{
+    const struct aog_state *st = &aog_states[0][0];
+    PilotApi api;
+
+    printf("== DSQ menu with only=dsq (no open-gate step)\n");
+    g_config = "{\"mode\":\"4k\",\"family\":\"ntsc\",\"dsq\":true,\"only\":\"dsq\","
+               "\"settle_ms\":0,\"retries\":1,\"retry_ms\":1}";
+    g_libmpr_present = 1;
+    g_cp_patch_present = 1;
+    build_cp(st, st->sensor->record->mode_id);
+    build_enc(st->encoder);
+    build_appfw();
+    aog_host_reset();
+    memset(g_state_written, 0, sizeof(g_state_written));
+    g_appfw_writes = g_cp_writes = g_avcam_writes = g_libmpr_writes = 0;
+    api = make_api();
+    (void)pilot_module_init(&api);
+    printf("  writes: appfw=%d cp=%d avcam=%d libmpr=%d\n", g_appfw_writes,
+           g_cp_writes, g_avcam_writes, g_libmpr_writes);
+    if (g_appfw_writes == 0 || g_cp_writes || g_avcam_writes || g_libmpr_writes)
+        fail("only=dsq: unexpected writes");
+    dsq_check_state(1);
+    if (strstr(g_state_written, "result=applied") == NULL)
+        fail("only=dsq: state.txt not applied");
+}
+
+static void test_dsq_fail_closed(void)
+{
+    const struct aog_state *st = &aog_states[0][0];
+    const struct pb_site *e = &pb_s0[1];
+    uint32_t off = 0;
+    struct region *r;
+    PilotApi api;
+
+    printf("== tampered DSQ guard stops before any write\n");
+    g_config = g_cfg_dsq;
+    g_libmpr_present = 1;
+    g_cp_patch_present = 1;
+    build_cp(st, st->sensor->record->mode_id);
+    build_enc(st->encoder);
+    build_appfw();
+    r = region_find(APPFW_BASE + e->off, e->len, &off);
+    if (r)
+        r->data[off] ^= 0x5a;
+    aog_host_reset();
+    memset(g_state_written, 0, sizeof(g_state_written));
+    g_appfw_writes = g_cp_writes = g_avcam_writes = g_libmpr_writes = 0;
+    api = make_api();
+    (void)pilot_module_init(&api);
+    printf("  writes: appfw=%d cp=%d avcam=%d libmpr=%d\n", g_appfw_writes,
+           g_cp_writes, g_avcam_writes, g_libmpr_writes);
+    if (g_appfw_writes || g_cp_writes || g_avcam_writes || g_libmpr_writes)
+        fail("dsq fail-closed: wrote anyway");
+    if (strstr(g_state_written, "result=failed") == NULL)
+        fail("dsq fail-closed: state.txt not failed");
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -837,6 +1189,9 @@ int main(void)
     test_fail_closed("tampered sensor stock byte", 0, 0, cfg4k, tamper_sensor);
     test_fail_closed("used DMM record (extra byte differs)", 0, 0, cfg4k, tamper_dmm_record);
     test_fail_closed("tampered av-cam guard", 0, 0, cfg4k, tamper_encoder_guard);
+    test_dsq_apply_putback();
+    test_dsq_only();
+    test_dsq_fail_closed();
 
     if (g_failures) {
         fprintf(stderr, "%d check(s) failed\n", g_failures);

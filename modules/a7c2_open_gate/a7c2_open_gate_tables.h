@@ -20,27 +20,27 @@
 
 /* Addresses the module routes through Pilot (patch/pilot_cp_mem.c) and /dev/mem. */
 #define AOG_CP_CODE_START    0x00128000ul
-#define AOG_CP_CODE_END      0x011D8000ul
+#define AOG_CP_CODE_END      0x010C6B84ul
 #define AOG_CP_IMAGE_RO_END  0x01000000ul
 #define AOG_CP_SELF_START    0x00C63EA4ul
-#define AOG_CP_SELF_END      0x00C641A4ul
+#define AOG_CP_SELF_END      0x00C64240ul
 #define AOG_AVCAM_PHYS       0x401000000ULL
 #define AOG_REC_IMAGER       0x018AEB8Cul
 #define AOG_REC_CTRL_DRVPARAM 0x684ul
-/* The four windows of patch.a7c2.json's cp.patch (VA = file offset + 0x108000):
- * receiver-hook, uipc-v4-handler and the two boot-remap windows that make the
- * handler's cave executable.  A UIPC message may only be sent when all four are
- * installed; see patch/cp/a7c2_uipc_v4/README.md. */
+/* The form-0 CP patch windows of patch.a7c2.json (VA = file offset + 0x108000):
+ * readonly-exec-flag (XN cleared), receiver-hook, uipc-v4-handler and the
+ * handler's live PTCH status page (LE32 0x50544348).  All must be present before a UIPC
+ * write; see patch/cp/a7c2_uipc_v4/README.md. */
 struct aog_cp_window { const char *id; uint32_t va; uint16_t len; const uint8_t *sig; };
-static const uint8_t aog_cp_sig_0[4] = { 0x41, 0x76, 0x2d, 0xeb };
+static const uint8_t aog_cp_sig_0[4] = { 0x0f, 0x30, 0xa0, 0xe3 };
 static const uint8_t aog_cp_sig_1[4] = { 0xb0, 0xf3, 0xcb, 0xb1 };
 static const uint8_t aog_cp_sig_2[16] = { 0x30, 0x78, 0x7e, 0x28, 0x04, 0xd0, 0x08, 0xb1, 0x00, 0xf0, 0xa2, 0xb9, 0x00, 0xf0, 0x9a, 0xb9 };
-static const uint8_t aog_cp_sig_3[16] = { 0x0f, 0x50, 0x2d, 0xe9, 0x24, 0x30, 0x9d, 0xe5, 0x00, 0x20, 0x0b, 0xe3, 0xb3, 0x20, 0x40, 0xe3 };
+static const uint8_t aog_cp_sig_3[4] = { 0x48, 0x43, 0x54, 0x50 };
 static const struct aog_cp_window aog_cp_windows[] = {
-    { "boot-remap-hook", 0x001084f4u, 4u, aog_cp_sig_0 },
+    { "readonly-exec-flag", 0x001084ecu, 4u, aog_cp_sig_0 },
     { "receiver-hook", 0x004b3b0au, 4u, aog_cp_sig_1 },
     { "uipc-v4-handler", 0x00c63ea4u, 16u, aog_cp_sig_2 },
-    { "boot-remap-stub", 0x00c65e00u, 16u, aog_cp_sig_3 },
+    { "uipc-v4-status", 0x00c64220u, 4u, aog_cp_sig_3 },
 };
 #define AOG_CP_WINDOW_COUNT 4u
 

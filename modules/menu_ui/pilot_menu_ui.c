@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "../../patch/pilot.h"
 #include "pilot_ui.h"
+#include "localization.h"
 
 #include <dlfcn.h>
 #include <link.h>
@@ -11,12 +12,24 @@
 #include <time.h>
 #include <unistd.h>
 
-/* Declare module model compatibility */
+/* Pilot requires a per-body compatibility tag; Himpq upstream has none. */
 PILOT_DECLARE_MODULE_MODEL();
+
+/* A6700 backend: every Himpq service is backed by a concrete interception
+ * or table-correction point, so the full bitmap is advertised. */
+#define PILOT_UI_CAPABILITY_MASK ( \
+    PILOT_UI_CAP_MENU_ENTRY   | PILOT_UI_CAP_MODULE_LIST | \
+    PILOT_UI_CAP_OPTIONS      | PILOT_UI_CAP_RID_OVERRIDE | \
+    PILOT_UI_CAP_LANGUAGE     | PILOT_UI_CAP_MODULE_DESC | \
+    PILOT_UI_CAP_LV_TEXT      | PILOT_UI_CAP_BUSY_DIALOG | \
+    PILOT_UI_CAP_DETAIL_PAGE  | PILOT_UI_CAP_NAVIGATION | \
+    PILOT_UI_CAP_SUBMENU      | PILOT_UI_CAP_LAYOUT_BIND)
+#define PILOT_UI_CAPABILITY_MODEL "a6700"
+#include "pilot_ui_capabilities_provider.inc"
 
 #define PILOT_MENU_TITLE_DEFAULT "Pilot"
 #define PILOT_UI_DESC_STRING \
-    "An a7c2 Firmware AP module trying to provide\n" \
+    "An a6700 Firmware AP module trying to provide\n" \
     "an auto reload RAM Patch framework without\n" \
     "Jiritsu USB connection."
 
@@ -41,10 +54,7 @@ PILOT_DECLARE_MODULE_MODEL();
 #define PILOT_LIST_ITEMS_MAX 16u
 #define PILOT_PAGE_STACK_MAX 8u
 
-/* ILCE-7CM2 (A7C II) 2.01 appFw.so offsets
- * Note: These offsets need to be verified and updated for a7c2.
- * Currently using a6700 offsets as placeholder - requires reverse engineering
- * of a7c2 appFw.so to determine correct values. */
+/* ILCE-6700 2.00 appFw.so offsets */
 #define APPFW_GOT_MENU_TABLE 0x4EA8A68ull
 #define APPFW_MENU_TABLE_OFF 0x44B8AB0ull
 #define APPFW_MENU_TABLE_SIZE 0xF908ull
@@ -185,9 +195,9 @@ static PilotUiComponent g_version_components[] = {
     },
 };
 
-static const PilotUiPage g_pilot_version_page = {
+static PilotUiPage g_pilot_version_page = {
     .kind = PILOT_UI_PAGE_DETAIL,
-    .title = "Pilot 版本",
+    .title = "Pilot Version",
     .components = g_version_components,
     .component_count =
         sizeof(g_version_components) / sizeof(g_version_components[0]),
@@ -249,6 +259,16 @@ static const char *g_toggle_string = "";
 static void *g_active_1c3_view;
 static void *g_toggle_text_sprite;
 static void *g_status_text_sprite;
+static void *g_desc_text_sprite;
+
+typedef struct PilotModDescReg {
+    char module_name[64];
+    char desc[256];
+    int active;
+} PilotModDescReg;
+
+static PilotModDescReg g_desc_registry[PILOT_LIST_ITEMS_MAX];
+static size_t g_desc_registry_count;
 static void *g_list_item_sprites[PILOT_LIST_ITEMS_MAX];
 
 typedef struct {
@@ -327,6 +347,11 @@ static ctrl_event_fn g_orig_btn_back2;
 static ctrl_event_fn g_orig_1c3_confirm;
 static text_set_rid_fn g_orig_set_string_rid;
 static text_set_cstr_fn g_orig_set_string_cstr;
+
+static int g_lang_list_dirty;
+static int g_lang_sprites_dirty;
+static void pilot_refresh_language_rows(void);
+static int pilot_reopen_opt_page(void *ctrl, size_t mod_idx, uint32_t focus_item);
 
 static void ui_log(const char *msg)
 {
@@ -570,6 +595,44 @@ static int read_modules_json_fsys(char *buf, size_t cap)
     return read_pilot_file_fsys(path, buf, cap);
 }
 
+static _Atomic PilotMenuLang g_menu_lang = PILOT_LANG_EN;
+
+static const PilotMenuStrings *ui_str(void)
+{
+    return pilot_menu_get_strings(g_menu_lang);
+}
+
+static void load_lang_config_fsys(void)
+{
+    char path[96];
+    char buf[128];
+    ensure_pilot_drive_letter();
+    snprintf(path, sizeof(path),
+             "%c:/pilot/modules/pilot_menu_ui/config.txt",
+             g_pilot_drive_letter);
+    if (!read_pilot_file_fsys(path, buf, sizeof(buf)))
+        return;
+    const char *p = strstr(buf, "lang=");
+    if (!p)
+        return;
+    PilotMenuLang parsed = PILOT_LANG_EN;
+    if (pilot_menu_parse_lang(p + 5, &parsed))
+        g_menu_lang = parsed;
+}
+
+static int save_lang_config_fsys(PilotMenuLang lang)
+{
+    char path[96];
+    char buf[32];
+    size_t idx = ((size_t)lang < (size_t)PILOT_LANG_COUNT) ? (size_t)lang : 0u;
+    ensure_pilot_drive_letter();
+    snprintf(path, sizeof(path),
+             "%c:/pilot/modules/pilot_menu_ui/config.txt",
+             g_pilot_drive_letter);
+    snprintf(buf, sizeof(buf), "lang=%s\n", k_pilot_lang_codes[idx]);
+    return write_pilot_file_fsys(path, buf, strlen(buf));
+}
+
 static int read_json_str_field(const char *json, const char *key,
                                char *out, size_t cap)
 {
@@ -591,16 +654,16 @@ static int read_json_str_field(const char *json, const char *key,
     return 0;
 }
 
-static void read_module_meta_fsys(const char *module_name,
-                                  char *title_out, size_t title_cap,
-                                  char *desc_out, size_t desc_cap)
+static int read_module_meta_fsys(const char *module_name,
+                                 char *title_out, size_t title_cap,
+                                 char *desc_out, size_t desc_cap)
 {
     if (title_out && title_cap)
         title_out[0] = '\0';
     if (desc_out && desc_cap)
         desc_out[0] = '\0';
     if (!module_name)
-        return;
+        return 0;
 
     char base[64];
     snprintf(base, sizeof(base), "%.63s", module_name);
@@ -612,6 +675,17 @@ static void read_module_meta_fsys(const char *module_name,
     if (strncmp(base, "pilot_", 6) == 0)
         snprintf(base_no_pilot, sizeof(base_no_pilot), "%.57s", base + 6);
 
+    const char *lang_code =
+        k_pilot_lang_codes[((size_t)g_menu_lang < (size_t)PILOT_LANG_COUNT)
+                               ? (size_t)g_menu_lang
+                               : 0u];
+    char title_lang_key[24];
+    char desc_lang_key1[24];
+    char desc_lang_key2[24];
+    snprintf(title_lang_key, sizeof(title_lang_key), "title_%s", lang_code);
+    snprintf(desc_lang_key1, sizeof(desc_lang_key1), "description_%s", lang_code);
+    snprintf(desc_lang_key2, sizeof(desc_lang_key2), "desc_%s", lang_code);
+
     const char *names[] = {module_name, base, base_no_pilot};
     char path[192];
     char json[1024];
@@ -622,14 +696,19 @@ static void read_module_meta_fsys(const char *module_name,
                  g_pilot_drive_letter, names[i]);
         if (!read_pilot_file_fsys(path, json, sizeof(json)))
             continue;
-        if (title_out && title_cap > 1)
-            (void)read_json_str_field(json, "title", title_out, title_cap);
+        if (title_out && title_cap > 1) {
+            if (!read_json_str_field(json, title_lang_key, title_out, title_cap))
+                (void)read_json_str_field(json, "title", title_out, title_cap);
+        }
         if (desc_out && desc_cap > 1) {
-            if (!read_json_str_field(json, "description", desc_out, desc_cap))
+            if (!read_json_str_field(json, desc_lang_key1, desc_out, desc_cap) &&
+                !read_json_str_field(json, desc_lang_key2, desc_out, desc_cap) &&
+                !read_json_str_field(json, "description", desc_out, desc_cap))
                 (void)read_json_str_field(json, "desc", desc_out, desc_cap);
         }
-        return;
+        return 1;
     }
+    return 0;
 }
 
 static void load_menu_title_from_config(void)
@@ -794,25 +873,106 @@ static void refresh_module_ui_strings(size_t i)
 {
     if (i >= PILOT_LIST_ITEMS_MAX)
         return;
+    const PilotMenuStrings *s = ui_str();
     const char *tag = g_mod_enabled[i] ? "[_ON]" : "[OFF]";
     format_list_label_truncated(g_mod_list_labels[i],
                                 sizeof(g_mod_list_labels[i]),
                                 NULL, g_mod_titles[i],
                                 PILOT_LIST_TITLE_MAX_COLS);
     snprintf(g_mod_status_bufs[i], sizeof(g_mod_status_bufs[i]),
-             "Status: %s\nPath: %c:/pilot/%.63s",
-             g_mod_enabled[i] ? "Enabled" : "Disabled",
+             s->status_fmt,
+             g_mod_enabled[i] ? s->status_enabled : s->status_disabled,
              g_pilot_drive_letter, g_mod_names[i]);
     snprintf(g_mod_toggle_bufs[i], sizeof(g_mod_toggle_bufs[i]),
-             "模块开关: %s", tag);
+             s->module_toggle_fmt, tag);
 }
 
 static PilotModOptReg *find_module_opt_reg(const char *module_name);
+static PilotModDescReg *find_module_desc_reg(const char *module_name);
 static const PilotUiPage *build_module_opt_list_page(void *user);
+static void on_lang_option_changed(PilotUiOption *opt, void *user);
+
+static PilotUiOption g_menu_ui_options[1] = {
+    {
+        .label = "Language",
+        .kind = PILOT_UI_OPT_ENUM,
+        .value = PILOT_LANG_EN,
+        .choices = k_pilot_lang_names,
+        .choice_count = PILOT_LANG_COUNT,
+        .on_change = on_lang_option_changed,
+    },
+};
+
+static void refresh_all_ui_language(void)
+{
+    const PilotMenuStrings *s = ui_str();
+    g_pilot_version_page.title = s->version_title;
+    g_menu_ui_options[0].label = s->lang_option_label;
+    g_menu_ui_options[0].value = (int32_t)g_menu_lang;
+    if (g_pilot_root_page.component_count > 0u)
+        g_root_components[0].label = s->version_title;
+    for (size_t i = 0; i < g_mod_count && i + 1u < PILOT_LIST_ITEMS_MAX; ++i) {
+        char meta_title[64];
+        char meta_desc[256];
+        if (read_module_meta_fsys(g_mod_names[i],
+                                  meta_title, sizeof(meta_title),
+                                  meta_desc, sizeof(meta_desc))) {
+            if (meta_title[0])
+                snprintf(g_mod_titles[i], sizeof(g_mod_titles[i]), "%s", meta_title);
+            else
+                format_default_module_title(g_mod_names[i],
+                                            g_mod_titles[i],
+                                            sizeof(g_mod_titles[i]));
+            if (meta_desc[0])
+                snprintf(g_mod_desc_bufs[i], sizeof(g_mod_desc_bufs[i]), "%s", meta_desc);
+            else
+                snprintf(g_mod_desc_bufs[i], sizeof(g_mod_desc_bufs[i]),
+                         "%s", s->no_description);
+        } else {
+            /* No config.json on the card: keep titles/descs in sync with
+             * build_root_page() semantics instead of leaving stale text. */
+            format_default_module_title(g_mod_names[i],
+                                        g_mod_titles[i],
+                                        sizeof(g_mod_titles[i]));
+            snprintf(g_mod_desc_bufs[i], sizeof(g_mod_desc_bufs[i]),
+                     "%s", s->no_description);
+        }
+        PilotModDescReg *dreg = find_module_desc_reg(g_mod_names[i]);
+        if (dreg && dreg->active)
+            snprintf(g_mod_desc_bufs[i], sizeof(g_mod_desc_bufs[i]), "%s", dreg->desc);
+        refresh_module_ui_strings(i);
+        g_root_components[i + 1u].value =
+            g_mod_enabled[i] ? s->toggle_on : s->toggle_off;
+    }
+}
+
+static void on_lang_option_changed(PilotUiOption *opt, void *user)
+{
+    (void)user;
+    if (!opt)
+        return;
+    PilotMenuLang next =
+        ((size_t)opt->value < (size_t)PILOT_LANG_COUNT)
+            ? (PilotMenuLang)opt->value
+            : PILOT_LANG_EN;
+    if (next == g_menu_lang)
+        return;
+    g_menu_lang = next;
+    int saved = save_lang_config_fsys(next);
+    refresh_all_ui_language();
+    g_lang_list_dirty = 1;
+
+    char msg[72];
+    snprintf(msg, sizeof(msg), "PILOT_UI_LANG lang=%s saved=%d",
+             k_pilot_lang_codes[(size_t)next], saved);
+    ui_log(msg);
+}
 
 static const PilotUiPage *build_root_page(void *user)
 {
     (void)user;
+    const PilotMenuStrings *s = ui_str();
+    g_pilot_version_page.title = s->version_title;
     if (!g_mods_loaded) {
         char json[2048];
         if (read_modules_json_fsys(json, sizeof(json)))
@@ -835,7 +995,11 @@ static const PilotUiPage *build_root_page(void *user)
                                             sizeof(g_mod_titles[i]));
             if (!g_mod_desc_bufs[i][0])
                 snprintf(g_mod_desc_bufs[i], sizeof(g_mod_desc_bufs[i]),
-                         "No description.");
+                         "%s", s->no_description);
+            PilotModDescReg *dreg = find_module_desc_reg(g_mod_names[i]);
+            if (dreg && dreg->active)
+                snprintf(g_mod_desc_bufs[i], sizeof(g_mod_desc_bufs[i]),
+                         "%s", dreg->desc);
         }
         g_mods_loaded = 1;
     }
@@ -843,7 +1007,7 @@ static const PilotUiPage *build_root_page(void *user)
     size_t count = 0;
     g_root_components[count++] = (PilotUiComponent){
         .kind = PILOT_UI_COMP_SUBMENU,
-        .label = "Pilot 版本",
+        .label = s->version_title,
         .target_page = &g_pilot_version_page,
     };
 
@@ -893,7 +1057,7 @@ static const PilotUiPage *build_root_page(void *user)
         g_root_components[count++] = (PilotUiComponent){
             .kind = PILOT_UI_COMP_SUBMENU,
             .label = g_mod_list_labels[i],
-            .value = g_mod_enabled[i] ? "开" : "关",
+            .value = g_mod_enabled[i] ? s->toggle_on : s->toggle_off,
             .target_page = (reg && reg->count > 0u)
                                ? &g_mod_opt_pages[i]
                                : &g_modules_detail_pages[i],
@@ -915,6 +1079,34 @@ static PilotModOptReg *find_module_opt_reg(const char *module_name)
     return NULL;
 }
 
+static PilotModDescReg *find_module_desc_reg(const char *module_name)
+{
+    if (!module_name || !module_name[0])
+        return NULL;
+    for (size_t i = 0; i < g_desc_registry_count; ++i) {
+        if (strcmp(g_desc_registry[i].module_name, module_name) == 0)
+            return &g_desc_registry[i];
+    }
+    return NULL;
+}
+
+static PilotStatus register_options_locked(const char *module_name,
+                                         PilotUiOption *options,
+                                         size_t option_count)
+{
+    PilotModOptReg *reg = find_module_opt_reg(module_name);
+    if (!reg) {
+        if (g_opt_registry_count >= PILOT_LIST_ITEMS_MAX)
+            return PILOT_STATUS_RANGE;
+        reg = &g_opt_registry[g_opt_registry_count++];
+        snprintf(reg->module_name, sizeof(reg->module_name), "%.63s",
+                 module_name);
+    }
+    reg->options = options;
+    reg->count = option_count;
+    return PILOT_STATUS_OK;
+}
+
 __attribute__((visibility("default")))
 PilotStatus pilot_ui_register_options_v1(const char *module_name,
                                          PilotUiOption *options,
@@ -924,19 +1116,10 @@ PilotStatus pilot_ui_register_options_v1(const char *module_name,
         return PILOT_STATUS_INVALID_ARGUMENT;
 
     pthread_mutex_lock(&g_lock);
-    PilotModOptReg *reg = find_module_opt_reg(module_name);
-    if (!reg) {
-        if (g_opt_registry_count >= PILOT_LIST_ITEMS_MAX) {
-            pthread_mutex_unlock(&g_lock);
-            return PILOT_STATUS_RANGE;
-        }
-        reg = &g_opt_registry[g_opt_registry_count++];
-        snprintf(reg->module_name, sizeof(reg->module_name), "%.63s",
-                 module_name);
-    }
-    reg->options = options;
-    reg->count = option_count;
+    PilotStatus st = register_options_locked(module_name, options, option_count);
     pthread_mutex_unlock(&g_lock);
+    if (st != PILOT_STATUS_OK)
+        return st;
 
     char msg[128];
     snprintf(msg, sizeof(msg), "PILOT_UI_OPT_REG mod=%.63s count=%zu",
@@ -945,8 +1128,106 @@ PilotStatus pilot_ui_register_options_v1(const char *module_name,
     return PILOT_STATUS_OK;
 }
 
+__attribute__((visibility("default")))
+int pilot_ui_get_language_v1(void)
+{
+    return (int)g_menu_lang;
+}
+
+__attribute__((visibility("default")))
+PilotStatus pilot_ui_set_module_desc_v1(const char *module_name,
+                                          const char *desc)
+{
+    if (!module_name || !module_name[0])
+        return PILOT_STATUS_INVALID_ARGUMENT;
+
+    pthread_mutex_lock(&g_lock);
+    PilotModDescReg *reg = find_module_desc_reg(module_name);
+    if (!reg) {
+        if (!desc || !desc[0]) {
+            pthread_mutex_unlock(&g_lock);
+            return PILOT_STATUS_OK;
+        }
+        if (g_desc_registry_count >= PILOT_LIST_ITEMS_MAX) {
+            pthread_mutex_unlock(&g_lock);
+            return PILOT_STATUS_RANGE;
+        }
+        reg = &g_desc_registry[g_desc_registry_count++];
+        snprintf(reg->module_name, sizeof(reg->module_name), "%.63s",
+                 module_name);
+    }
+
+    if (desc && desc[0]) {
+        snprintf(reg->desc, sizeof(reg->desc), "%.255s", desc);
+        reg->active = 1;
+    } else {
+        reg->desc[0] = '\0';
+        reg->active = 0;
+    }
+
+    for (size_t i = 0; i < g_mod_count; ++i) {
+        if (strcmp(g_mod_names[i], module_name) != 0)
+            continue;
+        if (reg->active) {
+            snprintf(g_mod_desc_bufs[i], sizeof(g_mod_desc_bufs[i]),
+                     "%s", reg->desc);
+        } else {
+            char dummy_title[64];
+            if (!read_module_meta_fsys(g_mod_names[i],
+                                       dummy_title, sizeof(dummy_title),
+                                       g_mod_desc_bufs[i],
+                                       sizeof(g_mod_desc_bufs[i])) ||
+                !g_mod_desc_bufs[i][0]) {
+                snprintf(g_mod_desc_bufs[i], sizeof(g_mod_desc_bufs[i]),
+                         "%s", ui_str()->no_description);
+            }
+        }
+        if (g_pilot_detail_active && g_detail_module_index == (int)i) {
+            g_slot_strings[1] = g_mod_desc_bufs[i];
+            if (g_orig_set_string_cstr && g_desc_text_sprite)
+                g_orig_set_string_cstr(g_desc_text_sprite, g_mod_desc_bufs[i]);
+            if (g_active_1c3_view && g_orig_view_update_1c3)
+                g_orig_view_update_1c3(g_active_1c3_view, 1u);
+        }
+        break;
+    }
+    pthread_mutex_unlock(&g_lock);
+    return PILOT_STATUS_OK;
+}
+
+static const char *const k_opt_submenu_arrow = ">";
+#define PILOT_OPT_SUB_STACK_MAX 4u
+static PilotUiOption *g_opt_sub_opts[PILOT_OPT_SUB_STACK_MAX];
+static size_t         g_opt_sub_counts[PILOT_OPT_SUB_STACK_MAX];
+static const char    *g_opt_sub_titles[PILOT_OPT_SUB_STACK_MAX];
+static uint32_t       g_opt_sub_ret_item[PILOT_OPT_SUB_STACK_MAX];
+static size_t         g_opt_sub_mod_idx;
+static int            g_opt_sub_depth;
+
+static int active_opt_array(size_t mod_idx, PilotUiOption **out_opts, size_t *out_cnt)
+{
+    if (out_opts) *out_opts = NULL;
+    if (out_cnt)  *out_cnt  = 0u;
+    if (mod_idx >= g_mod_count)
+        return 0;
+    if (g_opt_sub_depth > 0 && g_opt_sub_mod_idx == mod_idx) {
+        int top = g_opt_sub_depth - 1;
+        if (out_opts) *out_opts = g_opt_sub_opts[top];
+        if (out_cnt)  *out_cnt  = g_opt_sub_counts[top];
+        return (g_opt_sub_opts[top] != NULL);
+    }
+    PilotModOptReg *reg = find_module_opt_reg(g_mod_names[mod_idx]);
+    if (!reg || !reg->options)
+        return 0;
+    if (out_opts) *out_opts = reg->options;
+    if (out_cnt)  *out_cnt  = reg->count;
+    return 1;
+}
+
+#include "pilot_ui_option_language.inc"
+
 static void format_option_list_value(char *val_out, size_t val_cap,
-                                     const PilotUiOption *opt)
+                                     const char *module, const PilotUiOption *opt)
 {
     if (!val_out || !val_cap)
         return;
@@ -954,21 +1235,30 @@ static void format_option_list_value(char *val_out, size_t val_cap,
         val_out[0] = '\0';
         return;
     }
+    if (opt->kind == PILOT_UI_OPT_SUBMENU) {
+        const char *tag = (opt->action_text && opt->action_text[0])
+                              ? opt->action_text
+                              : k_opt_submenu_arrow;
+        snprintf(val_out, val_cap, "%.24s", tag);
+        return;
+    }
+    const PilotMenuStrings *s = ui_str();
     if (opt->kind == PILOT_UI_OPT_BOOL) {
-        snprintf(val_out, val_cap, "%s", opt->value ? "开" : "关");
+        snprintf(val_out, val_cap, "%s", opt->value ? s->toggle_on : s->toggle_off);
     } else if (opt->kind == PILOT_UI_OPT_ENUM) {
+        PilotOptionText text = pilot_option_text(module, opt);
         const char *val = "?";
-        if (opt->choices && opt->choice_count > 0u) {
+        if (text.choices && opt->choice_count > 0u) {
             size_t ci = (opt->value >= 0 && (size_t)opt->value < opt->choice_count)
                             ? (size_t)opt->value
                             : 0u;
-            val = opt->choices[ci] ? opt->choices[ci] : "?";
+            val = text.choices[ci] ? text.choices[ci] : "?";
         }
-        snprintf(val_out, val_cap, "%.47s", val);
+        format_list_label_truncated(val_out, val_cap, NULL, val, 47u);
     } else {
         const char *act = (opt->action_text && opt->action_text[0])
                               ? opt->action_text
-                              : "Run";
+                              : s->action_default;
         snprintf(val_out, val_cap, "%.24s (%d)", act, opt->value);
     }
 }
@@ -979,46 +1269,87 @@ static const PilotUiPage *build_module_opt_list_page(void *user)
     if (mod_idx >= g_mod_count)
         return &g_pilot_root_page;
 
-    PilotModOptReg *reg = find_module_opt_reg(g_mod_names[mod_idx]);
+    if (g_opt_sub_mod_idx != mod_idx) {
+        g_opt_sub_depth = 0;
+        g_opt_sub_mod_idx = mod_idx;
+    }
+
+    const PilotMenuStrings *s = ui_str();
+    g_menu_ui_options[0].label = s->lang_option_label;
+    g_menu_ui_options[0].value = (int32_t)g_menu_lang;
+
+    PilotUiOption *opts = NULL;
+    size_t opt_cnt = 0u;
+    (void)active_opt_array(mod_idx, &opts, &opt_cnt);
     size_t count = 0u;
 
-    /* Rows 0..opt_count-1: Module registered options (label left, value right) */
-    if (reg && reg->options) {
-        for (size_t k = 0; k < reg->count && count + 1u < PILOT_LIST_ITEMS_MAX; ++k) {
-            const char *lbl = reg->options[k].label ? reg->options[k].label : "Option";
+    /* Rows 0..opt_cnt-1: Active options or nested submenu entries */
+    if (opts) {
+        size_t lim = (g_opt_sub_depth == 0) ? (PILOT_LIST_ITEMS_MAX - 1u) : PILOT_LIST_ITEMS_MAX;
+        for (size_t k = 0; k < opt_cnt && count < lim; ++k) {
+            PilotOptionText text = pilot_option_text(g_mod_names[mod_idx], &opts[k]);
+            const char *lbl = text.label ? text.label : s->option_default;
             format_list_label_truncated(g_mod_opt_labels[mod_idx][count],
                                         sizeof(g_mod_opt_labels[mod_idx][count]),
                                         NULL, lbl, PILOT_LIST_TITLE_MAX_COLS);
-            format_option_list_value(g_mod_opt_values[mod_idx][count],
-                                     sizeof(g_mod_opt_values[mod_idx][count]),
-                                     &reg->options[k]);
-            g_mod_opt_comps[mod_idx][count] = (PilotUiComponent){
-                .kind = PILOT_UI_COMP_TOGGLE,
-                .label = g_mod_opt_labels[mod_idx][count],
-                .value = g_mod_opt_values[mod_idx][count],
-            };
+            if (opts[k].kind == PILOT_UI_OPT_SUBMENU) {
+                g_mod_opt_comps[mod_idx][count] = (PilotUiComponent){
+                    .kind = PILOT_UI_COMP_TOGGLE,
+                    .label = g_mod_opt_labels[mod_idx][count],
+                    .value = NULL,
+                };
+            } else {
+                format_option_list_value(g_mod_opt_values[mod_idx][count],
+                                         sizeof(g_mod_opt_values[mod_idx][count]),
+                                         g_mod_names[mod_idx],
+                                         &opts[k]);
+                g_mod_opt_comps[mod_idx][count] = (PilotUiComponent){
+                    .kind = PILOT_UI_COMP_TOGGLE,
+                    .label = g_mod_opt_labels[mod_idx][count],
+                    .value = g_mod_opt_values[mod_idx][count],
+                };
+            }
             ++count;
         }
     }
 
-    /* Last row: Module Info & Enable Switch (opens 0x1C3 detail page) */
-    snprintf(g_mod_opt_labels[mod_idx][count],
-             sizeof(g_mod_opt_labels[mod_idx][count]),
-             "模块信息与开关");
-    g_mod_opt_comps[mod_idx][count] = (PilotUiComponent){
-        .kind = PILOT_UI_COMP_SUBMENU,
-        .label = g_mod_opt_labels[mod_idx][count],
-        .value = g_mod_enabled[mod_idx] ? "开" : "关",
-        .target_page = &g_modules_detail_pages[mod_idx],
-    };
-    ++count;
+    /* At module top level (depth 0), append Module Info & Enable Switch */
+    if (g_opt_sub_depth == 0 && count < PILOT_LIST_ITEMS_MAX) {
+        snprintf(g_mod_opt_labels[mod_idx][count],
+                 sizeof(g_mod_opt_labels[mod_idx][count]),
+                 "%s", s->module_info_switch);
+        g_mod_opt_comps[mod_idx][count] = (PilotUiComponent){
+            .kind = PILOT_UI_COMP_SUBMENU,
+            .label = g_mod_opt_labels[mod_idx][count],
+            .value = g_mod_enabled[mod_idx] ? s->toggle_on : s->toggle_off,
+            .target_page = &g_modules_detail_pages[mod_idx],
+        };
+        ++count;
+    }
 
     g_mod_opt_pages[mod_idx].kind = PILOT_UI_PAGE_LIST;
-    g_mod_opt_pages[mod_idx].title = g_mod_titles[mod_idx];
+    g_mod_opt_pages[mod_idx].title =
+        (g_opt_sub_depth > 0 && g_opt_sub_titles[g_opt_sub_depth - 1])
+            ? g_opt_sub_titles[g_opt_sub_depth - 1]
+            : g_mod_titles[mod_idx];
     g_mod_opt_pages[mod_idx].components = g_mod_opt_comps[mod_idx];
     g_mod_opt_pages[mod_idx].component_count = count;
     g_mod_opt_pages[mod_idx].user_data = (void *)(uintptr_t)mod_idx;
     return &g_mod_opt_pages[mod_idx];
+}
+
+static void pilot_refresh_language_rows(void)
+{
+    if (!g_lang_list_dirty || !g_active_page)
+        return;
+    g_active_page = resolve_page(g_active_page);
+    for (size_t i = 0; i < g_active_page->component_count && i < PILOT_LIST_ITEMS_MAX; ++i) {
+        const PilotUiComponent *row = &g_active_page->components[i];
+        g_list_strings[i] = row->label;
+        g_list_val_strings[i] = row->value;
+    }
+    g_lang_list_dirty = 0;
+    g_lang_sprites_dirty = 1;
 }
 
 static void bind_detail_page_to_layout(const PilotUiPage *page)
@@ -1362,6 +1693,8 @@ static void pilot_set_string_rid_hook(void *sprite, uint32_t rid)
             uint32_t slot = rid - PILOT_RID_SLOT_BASE;
             if (slot == 0u)
                 g_status_text_sprite = sprite;
+            else if (slot == 1u)
+                g_desc_text_sprite = sprite;
             const char *s = g_slot_strings[slot];
             g_orig_set_string_cstr(sprite, s ? s : "");
             return;
@@ -1497,6 +1830,7 @@ static void *pilot_1c3_view_factory_hook(void *buf, void *arg1, void *arg2,
     g_detail_page = page;
     g_toggle_text_sprite = NULL;
     g_status_text_sprite = NULL;
+    g_desc_text_sprite = NULL;
     bind_detail_page_to_layout(g_detail_page);
     ui_log("PILOT_UI_TRACE 1c3_view_factory open_detail");
     if (g_in_pilot_293)
@@ -1560,8 +1894,27 @@ static void pilot_293_view_update_hook(void *view, uint32_t flag)
      * performed once inside the 293 view factory is enough. Keep the
      * vtable slot patched so future per-frame state tracking can be
      * re-added safely, but do not touch view state here. */
+    int refresh = (g_lang_list_dirty || g_lang_sprites_dirty) && view &&
+                  view == g_active_293_view && g_in_pilot_293 && !g_pilot_2a7_active &&
+                  !g_pilot_detail_active && g_active_page && pilot_current_group();
+    if (refresh)
+        pilot_refresh_language_rows();
     if (g_orig_view_update_293)
         g_orig_view_update_293(view, flag);
+    if (refresh) {
+        g_lang_sprites_dirty = 0;
+        if (g_orig_set_string_cstr) {
+            for (size_t i = 0; i < g_active_page->component_count && i < PILOT_LIST_ITEMS_MAX; ++i) {
+                if (g_list_item_sprites[i])
+                    g_orig_set_string_cstr(g_list_item_sprites[i],
+                                           g_list_strings[i] ? g_list_strings[i] : "");
+                if (g_list_val_sprites[i])
+                    g_orig_set_string_cstr(g_list_val_sprites[i],
+                                           g_list_val_strings[i] ? g_list_val_strings[i] : "");
+            }
+        }
+        ui_log("PILOT_UI_LANG list_refreshed");
+    }
 }
 
 static void *pilot_292_ctrl_factory_hook(void *buf, void *arg1, void *arg2,
@@ -1747,6 +2100,8 @@ static void *pilot_293_view_factory_hook(void *buf, void *arg1, void *arg2,
         (patch_got_ptr(layout_got, g_orig_layout_293,
                        (uintptr_t)g_layout_293) == PILOT_STATUS_OK);
 
+    memset(g_list_item_sprites, 0, sizeof(g_list_item_sprites));
+    memset(g_list_val_sprites, 0, sizeof(g_list_val_sprites));
     void *ret = g_orig_view_factory_293(buf, arg1, arg2, pool_idx,
                                         PILOT_LIST_SCREEN_ID);
 
@@ -1775,6 +2130,7 @@ static void reset_pilot_293_state(void)
 {
     pilot_clear_list_return();
     g_page_stack_depth = 0;
+    g_opt_sub_depth = 0;
     g_active_page = &g_pilot_root_page;
     g_pending_list_page = NULL;
     g_active_293_view = NULL;
@@ -1782,6 +2138,7 @@ static void reset_pilot_293_state(void)
     g_active_1c3_view = NULL;
     g_toggle_text_sprite = NULL;
     g_status_text_sprite = NULL;
+    g_desc_text_sprite = NULL;
     memset(g_list_item_sprites, 0, sizeof(g_list_item_sprites));
     g_in_pilot_293 = 0;
     g_pilot_detail_active = 0;
@@ -1810,6 +2167,28 @@ static int is_pilot_item_id(uint32_t id)
  * generic_open dispatches the per-view model *(ctrl+0x11b28) which presents the
  * sid through the page table — i.e. exactly our already-hooked 0x1c3/0x293
  * factories render.  Foreign (non-Pilot) ids still pass through to native. */
+static int pilot_reopen_opt_page(void *ctrl, size_t mod_idx, uint32_t focus_item)
+{
+    if (!ctrl || !g_appfw_base || mod_idx >= g_mod_count)
+        return 0;
+    generic_open_fn go =
+        (generic_open_fn)(g_appfw_base + APPFW_293_GENERIC_OPEN_OFF);
+    if (!go)
+        return 0;
+
+    g_pending_list_page = &g_mod_opt_pages[mod_idx];
+    g_page_stack_depth = 1;
+    g_return_list_page = &g_mod_opt_pages[mod_idx];
+    g_return_list_item = focus_item;
+    g_return_list_pending = 1;
+
+    uint32_t a[4] = { PILOT_LIST_SCREEN_ID, 0u, 0u, 0u };
+    uint32_t b[4] = { PILOT_GENERIC_OPEN_SKIP, 0u, 0u, 0u };
+    uint32_t c[4] = { PILOT_GENERIC_OPEN_SKIP, 0u, 0u, 0u };
+    go(ctrl, a, b, c);
+    return 1;
+}
+
 static int pilot_pop_to_root_list(void *ctrl)
 {
     if (!ctrl || !g_appfw_base)
@@ -1819,6 +2198,7 @@ static int pilot_pop_to_root_list(void *ctrl)
     if (!go)
         return 0;
 
+    g_opt_sub_depth = 0;
     g_pending_list_page = &g_pilot_root_page;
     g_page_stack_depth = 0;
     g_return_list_page = &g_pilot_root_page;
@@ -1840,10 +2220,11 @@ static void pilot_2a7_apply_selection(uint32_t choice_index)
     if (mod_idx >= g_mod_count)
         return;
 
-    PilotModOptReg *reg = find_module_opt_reg(g_mod_names[mod_idx]);
-    if (!reg || !reg->options || row_idx >= reg->count)
+    PilotUiOption *opts = NULL;
+    size_t opt_cnt = 0u;
+    if (!active_opt_array(mod_idx, &opts, &opt_cnt) || row_idx >= opt_cnt)
         return;
-    PilotUiOption *opt = &reg->options[row_idx];
+    PilotUiOption *opt = &opts[row_idx];
     if (opt->kind == PILOT_UI_OPT_BOOL) {
         opt->value = (choice_index == 0u) ? 1 : 0;
     } else if (opt->kind == PILOT_UI_OPT_ENUM && choice_index < opt->choice_count) {
@@ -1853,6 +2234,7 @@ static void pilot_2a7_apply_selection(uint32_t choice_index)
         opt->on_change(opt, opt->user);
     format_option_list_value(g_mod_opt_values[mod_idx][row_idx],
                              sizeof(g_mod_opt_values[mod_idx][row_idx]),
+                             g_mod_names[mod_idx],
                              opt);
     g_list_val_strings[row_idx] = g_mod_opt_values[mod_idx][row_idx];
     char msg[160];
@@ -1912,17 +2294,32 @@ static int pilot_handle_opt_list_click(void *ctrl, size_t row_idx)
     if (c->kind != PILOT_UI_COMP_TOGGLE)
         return 0;
 
-    static const char *const k_on_off_choices[2] = { "开", "关" };
+    const PilotMenuStrings *s = ui_str();
+    const char *on_off_choices[2] = { s->toggle_on, s->toggle_off };
 
-    PilotModOptReg *reg = find_module_opt_reg(g_mod_names[mod_idx]);
-    if (!reg || !reg->options || row_idx >= reg->count)
+    PilotUiOption *opts = NULL;
+    size_t opt_cnt = 0u;
+    if (!active_opt_array(mod_idx, &opts, &opt_cnt) || row_idx >= opt_cnt)
         return 1;
-    PilotUiOption *opt = &reg->options[row_idx];
+    PilotUiOption *opt = &opts[row_idx];
+    PilotOptionText text = pilot_option_text(g_mod_names[mod_idx], opt);
+    if (opt->kind == PILOT_UI_OPT_SUBMENU && opt->sub_options && opt->sub_count > 0u) {
+        if (g_opt_sub_depth < (int)PILOT_OPT_SUB_STACK_MAX) {
+            g_opt_sub_mod_idx = mod_idx;
+            g_opt_sub_opts[g_opt_sub_depth] = opt->sub_options;
+            g_opt_sub_counts[g_opt_sub_depth] = opt->sub_count;
+            g_opt_sub_titles[g_opt_sub_depth] = text.label ? text.label : "Submenu";
+            g_opt_sub_ret_item[g_opt_sub_depth] = PILOT_ITEM_ID_BASE + (uint32_t)row_idx;
+            ++g_opt_sub_depth;
+            (void)pilot_reopen_opt_page(ctrl, mod_idx, PILOT_ITEM_ID_BASE);
+        }
+        return 1;
+    }
     if (opt->kind == PILOT_UI_OPT_BOOL) {
         uint32_t cur = opt->value ? 0u : 1u;
         if (pilot_open_2a7_picker(ctrl, mod_idx, row_idx,
-                                  opt->label ? opt->label : "Option",
-                                  k_on_off_choices, 2u, cur))
+                                  text.label ? text.label : s->option_default,
+                                  on_off_choices, 2u, cur))
             return 1;
         opt->value = opt->value ? 0 : 1;
     } else if (opt->kind == PILOT_UI_OPT_ENUM && opt->choice_count > 0u) {
@@ -1930,8 +2327,8 @@ static int pilot_handle_opt_list_click(void *ctrl, size_t row_idx)
                            ? (uint32_t)opt->value
                            : 0u;
         if (pilot_open_2a7_picker(ctrl, mod_idx, row_idx,
-                                  opt->label ? opt->label : "Option",
-                                  opt->choices, opt->choice_count, cur))
+                                  text.label ? text.label : s->option_default,
+                                  text.choices, opt->choice_count, cur))
             return 1;
         opt->value = (int32_t)(((size_t)cur + 1u) % opt->choice_count);
     } else {
@@ -1939,8 +2336,15 @@ static int pilot_handle_opt_list_click(void *ctrl, size_t row_idx)
     }
     if (opt->on_change)
         opt->on_change(opt, opt->user);
+    if (g_lang_list_dirty) {
+        pilot_refresh_language_rows();
+        if (g_active_293_view)
+            pilot_293_view_update_hook(g_active_293_view, 1u);
+        return 1;
+    }
     format_option_list_value(g_mod_opt_values[mod_idx][row_idx],
                              sizeof(g_mod_opt_values[mod_idx][row_idx]),
+                             g_mod_names[mod_idx],
                              opt);
     g_list_val_strings[row_idx] = g_mod_opt_values[mod_idx][row_idx];
 
@@ -2125,8 +2529,7 @@ static uint32_t pilot_1c3_confirm_hook(void *ctrl, void *ev)
                            APPFW_CURSOR_GET_INDEX_OFF))(cursor);
         if (index == 7u) {
             if (g_detail_module_index >= 0 &&
-                (size_t)g_detail_module_index < g_mod_count &&
-                (size_t)g_detail_module_index < PILOT_LIST_ITEMS_MAX) {
+                (size_t)g_detail_module_index < g_mod_count) {
                 size_t idx = (size_t)g_detail_module_index;
                 g_mod_enabled[idx] = !g_mod_enabled[idx];
                 int saved = write_modules_json_fsys();
@@ -2138,7 +2541,9 @@ static uint32_t pilot_1c3_confirm_hook(void *ctrl, void *ev)
                 refresh_module_ui_strings(idx);
                 g_toggle_string = g_mod_toggle_bufs[idx];
                 g_slot_strings[0] = g_mod_status_bufs[idx];
-                const char *en_val = g_mod_enabled[idx] ? "开" : "关";
+                const char *en_val = g_mod_enabled[idx]
+                                         ? ui_str()->toggle_on
+                                         : ui_str()->toggle_off;
                 if (idx + 1u < PILOT_LIST_ITEMS_MAX) {
                     g_root_components[idx + 1u].value = en_val;
                     if (g_active_page == &g_pilot_root_page)
@@ -2181,6 +2586,16 @@ static uint32_t pilot_btn_back_common(void *ctrl, void *ev,
     ui_log(msg);
     if (g_in_pilot_293 && !g_pilot_detail_active && g_page_stack_depth > 0 &&
         pilot_current_group()) {
+        if (g_opt_sub_depth > 0) {
+            --g_opt_sub_depth;
+            if (pilot_reopen_opt_page(ctrl, g_opt_sub_mod_idx,
+                                      g_opt_sub_ret_item[g_opt_sub_depth])) {
+                snprintf(msg, sizeof(msg), "PILOT_UI_DBG %s popped_sub depth=%d",
+                         tag, g_opt_sub_depth);
+                ui_log(msg);
+                return 1u;
+            }
+        }
         if (pilot_pop_to_root_list(ctrl)) {
             snprintf(msg, sizeof(msg), "PILOT_UI_DBG %s popped_to_root", tag);
             ui_log(msg);
@@ -2413,6 +2828,9 @@ static PilotStatus install_pilot_menu_ui(void)
                         (uintptr_t)pilot_1c3_confirm_hook);
 
     /* 6. Register group 0x535 and item IDs in non-setting runtime tree */
+    load_lang_config_fsys();
+    refresh_all_ui_language();
+    (void)register_options_locked("pilot_menu_ui.so", g_menu_ui_options, 1u);
     g_tree_entry.group_id = PILOT_GROUP_ID;
     g_tree_entry.desc_ptr = (uintptr_t)g_desc;
     g_active_page = resolve_page(&g_pilot_root_page);

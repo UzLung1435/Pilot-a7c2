@@ -38,7 +38,8 @@ LINK=(--sysroot="$SYSROOT" -shared -nostdlib
       -Wl,--soname,pilot_a7c2_open_gate.so)
 
 "$CC" "${COMMON[@]}" "${INC[@]}" -c "$MOD/pilot_a7c2_open_gate.c" -o "$TMP/module.o"
-"$CC" "${LINK[@]}" -L"$SYSROOT/lib" -L"$SYSROOT/usr/lib" -o "$OUT" "$TMP/module.o" \
+"$CC" "${COMMON[@]}" "${INC[@]}" -c "$MOD/dsq_menu.c" -o "$TMP/dsq_menu.o"
+"$CC" "${LINK[@]}" -L"$SYSROOT/lib" -L"$SYSROOT/usr/lib" -o "$OUT" "$TMP/module.o" "$TMP/dsq_menu.o" \
     -l:libpthread.so.0 -l:libdl.so.2 -l:libc.so.6 -lgcc
 
 ELF_HEADER="$(readelf -h "$OUT")"

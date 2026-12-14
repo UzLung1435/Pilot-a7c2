@@ -1,1422 +1,1076 @@
 /*
- * Pilot menu_ui -- Sony ILCE-7CM2 (A7C II) 2.01 backend.
+ * Pilot Menu UI -- A7C II (ILCE-7CM2 2.01) backend, re-ported 2026-12-01
+ * following Himpq-Pilot/modules/menu_ui/pilot_menu_ui.c.
  *
- * The A6700 build (pilot_menu_ui.c) injects its menu through five patches:
- * the monolithic menu table, the non-setting registration tree, the page
- * table, the per-screen layout arrays and the screen factories/buttons.
+ * WHY THIS FILE EXISTS
+ * --------------------
+ * The previous A7C II backend (now pilot_menu_ui_a7c2_legacy.c +
+ * a7c2_native/) abandoned Himpq's architecture.  It built a private
+ * menu_api semantic tree and installed inline prologue hooks; after ~20
+ * iterations it could show a Pilot row but never a detail page.  This file
+ * returns to Himpq's model:
  *
- * The A7C2 has the same *menu group table* and the same *page table*
- * structures (see offsets_a7c2.h), but its screens are built from named
- * widgets instead of layout arrays, so the A6700 approach cannot be
- * reproduced verbatim.  This backend therefore uses the two mechanisms
- * that do exist on this model:
+ *   interception + correction, all pointer-level, no inline code patching:
+ *     1. preflight every GOT / pointer slot against verified bytes (zero
+ *        writes until all checks pass);
+ *     2. clone the menu table, page factory table, 12-item layout arrays and
+ *        widget name table into module-owned memory;
+ *     3. correct the clones (Pilot row / RID bindings) and publish them by
+ *        repointing the original GOT slots;
+ *     4. hook TextSprite::setString(uint32_t) through its GOT slot to serve
+ *        the RID text-override dependency;
+ *     5. advertise the resulting dependency capabilities at runtime, so
+ *        dependent modules can discover what is actually backed by a hook.
  *
- *   1. copy the menu group table (0x15480 bytes) and append one Pilot group
- *      in category 0, then point the GOT slot at the copy -- this makes the
- *      Pilot entry show up in the native menu;
- *   2. patch TextSprite::setString(unsigned) so that any RID in the Pilot
- *      private range (0x02FFFxxx) is rendered from this module's text table
- *      instead of the firmware resource -- this is how the Pilot rows get
- *      their labels and live values, and it is the same idea as the A6700
- *      pilot_set_string_rid_hook.
+ * All constants come from offsets_a7c2.h and are replayed byte-for-byte by
+ * verify_a7c2_offsets.py.  Nothing here is inferred from A6700 offsets.
  *
- * See a7c2_reverse_notes.md for the derivation of every offset.
+ * BUILD-TIME SCOPE
+ * ----------------
+ *   PILOT_A7C2_TABLE_CORRECTION  (default off) clone + publish the GOT-
+ *        reachable tables (page factory table, both layout arrays, widget
+ *        name table).  The MENU table is deliberately NOT published here:
+ *        docs/A7C2_PROGRESS.md §5 records that it has five hardcoded
+ *        adrp/add readers plus one GOT reader, so repointing only the GOT
+ *        gives two inconsistent copies and crashed at sub_1B765B0.  The
+ *        proven route for the Pilot entry is the a7c2-re runtime cache
+ *        (PILOT_A7C2_BACKEND=legacy); the static menu-table clone is kept
+ *        only for offline arithmetic tests.
+ *   PILOT_A7C2_MENU_TABLE_GOT    (default off) additionally publish the
+ *        cloned menu table.  Known-insufficient; for controlled experiments
+ *        only, never for a camera build.
+ *   PILOT_A7C2_LAYOUT_RID_BIND   (default off) additionally rewrite four
+ *        layout item RIDs and seed matching override text.  Only for a
+ *        controlled experiment: these native widgets are not proven to be
+ *        free text slots.
+ *   PILOT_A7C2_EVENT_HOOKS      (default off) chain the member-dispatch /
+ *        root-enter GOT slots.  Their exact signatures are not yet pinned.
+ *   PILOT_A7C2_RUNTIME_CACHE    (default off) link the a7c2-re validated
+ *        "direct entry" backend and inject item 0x601 into the reserved
+ *        8th slot of all three runtime menu caches.  This is the route that
+ *        actually makes a Pilot row appear in the native menu.
+ *
+ *        It is MUTUALLY EXCLUSIVE with TABLE_CORRECTION: that build repoints
+ *        A7C2_GOT_PAGE_TABLE at a clone while the runtime backend patches
+ *        the stock page table entry 0x5204410, which would leave the two
+ *        disagreeing.  It also owns TextSprite's GOT slot 0x5BC1FE8, so the
+ *        main backend skips phase_hook_text() in this configuration.
+ *
+ * With only TABLE_CORRECTION the four published tables are byte-identical
+ * clones: the build proves the interception path is live on a real body
+ * without changing any native UI content.
+ *
+ * Capability bits are computed from the phases that ACTUALLY installed, not
+ * from a compile-time claim.  A service with no backing hook returns
+ * PILOT_STATUS_DISABLED rather than silently doing nothing.
  */
-
 #define _GNU_SOURCE
+#include "../../patch/pilot.h"
+#include "pilot_ui.h"
+#include "offsets_a7c2.h"
 
 #include <dlfcn.h>
-#include <fcntl.h>
 #include <link.h>
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
-#include <sys/mman.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
-#include "../../patch/pilot.h"
-#include "pilot_ui.h"
-#include "offsets_a7c2.h"
-#include "a7c2_native/a7c2_201_menu.h"
+#if defined(PILOT_A7C2_RUNTIME_CACHE) && defined(PILOT_A7C2_TABLE_CORRECTION)
+#error "RUNTIME_CACHE and TABLE_CORRECTION are mutually exclusive: build separate .so files"
+#endif
+#if defined(PILOT_A7C2_RUNTIME_CACHE) && defined(PILOT_A7C2_EVENT_HOOKS)
+#error "RUNTIME_CACHE owns member dispatch; do not combine with EVENT_HOOKS"
+#endif
+
+#ifdef PILOT_A7C2_RUNTIME_CACHE
+/* Validated a7c2-re direct-entry backend, linked only for the entry build. */
+extern int pilot_runtime_cache_set_modules(char names[][64], size_t count);
+extern int pilot_runtime_cache_install(uintptr_t appfw_base,
+                                       void (*log_fn)(const char *message));
+extern void a7c2_menu_screen(unsigned int screen, unsigned long view,
+                             unsigned long tid);
+extern void a7c2_menu_set_open_screen_hook(unsigned long hook);
+#endif
 
 PILOT_DECLARE_MODULE_MODEL();
 
-/* ------------------------------------------------------------------ */
-/* Pilot identifiers (kept in sync with the A6700 build)               */
-/* ------------------------------------------------------------------ */
+/* The capability query returns the runtime bitmap computed by the install
+ * phases.  Its definition lives at the end of this file, after the state. */
+#define PILOT_UI_CAPABILITY_VALUE g_installed_caps
+#define PILOT_UI_CAPABILITY_MODEL "a7c2"
 
-#define PILOT_GROUP_ID           0x535u
-#define PILOT_ITEM_ID_BASE       0x1F00u
-#define PILOT_GROUP_INDEX_FREE   0x3Fu /* first unused global group index */
-
-#define PILOT_RID_MENU_LABEL     0x02FFFF00u
-#define PILOT_RID_LIST_ITEM_BASE 0x02FFFF20u
-#define PILOT_ROWS_MAX 16u
-#define PILOT_RID_LIST_ITEM_MAX  0x20u
+#define PILOT_MENU_TITLE_DEFAULT "Pilot"
+#define LOG_PREFIX "PILOT_UI_A7C2 "
 
 /* ------------------------------------------------------------------ */
 /* State                                                              */
 /* ------------------------------------------------------------------ */
 
+typedef void (*set_rid_fn)(void *sprite, uint32_t rid);
+typedef void (*set_cstr_fn)(void *sprite, const char *text);
+
+typedef struct {
+    uint32_t rid;
+    char text[A7C2_PILOT_TEXT_MAX + 1u];
+    int used;
+} RidOverride;
+
+typedef struct {
+    char module[64];
+    const PilotUiOption *options;
+    size_t count;
+} ModOptReg;
+
+typedef struct {
+    char module[64];
+    char desc[256];
+    int used;
+} ModDescReg;
+
+typedef struct {
+    const char *name;
+    uintptr_t slot;      /* GOT / pointer slot VA (relative to appFw base)  */
+    uintptr_t expected;  /* static value, or 0 for "runtime-resolved"       */
+    int runtime_value;   /* 1 = value is resolved at runtime, only check !=0 */
+} Point;
+
 static const PilotApi *g_api;
 static uintptr_t g_appfw_base;
-
-#ifdef PILOT_A7C2_ENABLE_MENU_INJECT
-static uint8_t *g_desc_pool;    /* row_count * APPFW_DESC_SIZE */
-static size_t g_row_count;
-#endif
-
-static void *g_orig_set_string_rid;
-
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+static int g_installed;
+static uint32_t g_installed_caps;
+static uint32_t g_phase_mask;
+static int g_menu_lang;                 /* 0 = EN, 1 = ZH */
+static char g_drive_letter = 'A';
 
-struct rid_text {
-    uint32_t rid;
-    const char *text;
-};
-static struct rid_text g_rid_texts[PILOT_RID_LIST_ITEM_MAX + 4u];
-static size_t g_rid_text_count;
+static RidOverride g_rid_overrides[A7C2_PILOT_RID_COUNT];
+static ModOptReg g_opt_registry[A7C2_PILOT_MODULES_MAX];
+static size_t g_opt_registry_count;
+static ModDescReg g_desc_registry[A7C2_PILOT_MODULES_MAX];
+static size_t g_desc_registry_count;
+static char g_mod_names[A7C2_PILOT_MODULES_MAX][64];
+static size_t g_mod_count;
 
-/*
- * rid_text_set() hands the pointer to the renderer, so the storage has to
- * outlive the call.  Every entry owns a fixed slot the string is copied
- * into; callers may therefore pass stack buffers.
- */
-#define PILOT_RID_TEXT_MAX 64u
-static char g_rid_text_pool[PILOT_RID_LIST_ITEM_MAX + 4u][PILOT_RID_TEXT_MAX];
+static set_rid_fn g_orig_set_rid;
+static set_cstr_fn g_orig_set_cstr;
+
+/* Cloned tables.  Sizes are compile-time constants so no VLA / malloc is
+ * needed on the UI thread. */
+static uint8_t g_menu_table[A7C2_MENU_TABLE_SIZE] __attribute__((aligned(16)));
+static uint8_t g_page_table[A7C2_PAGE_STOCK_COUNT * A7C2_PAGE_ENTRY_SIZE]
+    __attribute__((aligned(16)));
+static uint8_t g_layout_a[A7C2_LAYOUT_ITEM_COUNT * A7C2_LAYOUT_ITEM_SIZE]
+    __attribute__((aligned(16)));
+static uint8_t g_layout_b[A7C2_LAYOUT_ITEM_COUNT * A7C2_LAYOUT_ITEM_SIZE]
+    __attribute__((aligned(16)));
+static uint8_t g_name_table[0x140] __attribute__((aligned(16)));
+
+/* Published slots, recorded for rollback in reverse order. */
+typedef struct {
+    uintptr_t slot;
+    uintptr_t original;
+    uintptr_t replacement;
+} Publication;
+static Publication g_publications[8];
+static size_t g_publication_count;
 
 /* ------------------------------------------------------------------ */
-/* Logging and memory helpers                                         */
+/* Logging / memory primitives                                        */
 /* ------------------------------------------------------------------ */
 
-/*
- * The module log file lives on the SD card, and the emulator cannot write the
- * card back once the guest has faulted -- whatever happened right before the
- * crash is lost.  Mirror every message to the kernel ring buffer (or the
- * console device when kmsg is unavailable) so the serial log keeps it.
- */
-/*
- * Reopen on every message.  A cached descriptor looked fine for the first few
- * lines and then silently stopped producing output: the framework closes or
- * reuses descriptors it does not own, so the only safe contract is one
- * open/write/close per line.
- */
-static void console_emit(const char *line)
+static void ui_log(const char *msg)
 {
-    char buf[320];
-    int len;
-    int fd;
-    int is_kmsg = 1;
-
-    fd = open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
-    if (fd < 0) {
-        /* Non-blocking: an unread console must never stall the hook. */
-        fd = open("/dev/console", O_WRONLY | O_CLOEXEC | O_NONBLOCK);
-        is_kmsg = 0;
-    }
-    if (fd < 0)
-        return;
-
-    if (is_kmsg)
-        len = snprintf(buf, sizeof(buf), "<6>pilot menu_ui: %s\n", line);
-    else
-        len = snprintf(buf, sizeof(buf), "pilot menu_ui: %s\n", line);
-    if (len > 0) {
-        ssize_t ignored = write(fd, buf, (size_t)len);
-
-        (void)ignored;
-    }
-    (void)close(fd);
+    if (g_api && g_api->log && g_api->log->print)
+        (void)g_api->log->print(msg);
 }
 
-static void log_msg(const char *fmt, ...)
+static void ui_logf(const char *fmt, ...)
 {
-    char buf[320];
+    char buf[256];
     va_list ap;
-
     va_start(ap, fmt);
-    vsnprintf(buf, sizeof(buf), fmt, ap);
+    (void)vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
-
-    if (g_api && g_api->mlog && g_api->mlog->print)
-        (void)g_api->mlog->print(g_api->mlog, buf);
-    console_emit(buf);
+    ui_log(buf);
 }
 
-/* Hex dump helper: the A7C II menu code walks these structures blindly, so a
- * field that is merely "wrong" shows up as a wild pointer deep inside appFw. */
-#ifdef PILOT_A7C2_ENABLE_MENU_INJECT
-static void log_hex(const char *what, const void *ptr, size_t len)
-{
-    const unsigned char *p = (const unsigned char *)ptr;
-    char out[256];
-    size_t i;
-    int pos;
-
-    pos = snprintf(out, sizeof(out), "%s:", what);
-    for (i = 0; i < len && pos > 0 && (size_t)pos + 3u < sizeof(out); ++i)
-        pos += snprintf(out + pos, sizeof(out) - (size_t)pos, " %02x", p[i]);
-    log_msg("%s", out);
-}
-#endif /* PILOT_A7C2_ENABLE_MENU_INJECT */
-
-static int appfw_base_cb(struct dl_phdr_info *info, size_t size, void *data)
+static int find_appfw_cb(struct dl_phdr_info *info, size_t size, void *opaque)
 {
     (void)size;
-    if (!info || !info->dlpi_name)
+    uintptr_t *out = opaque;
+    if (!info->dlpi_name || !strstr(info->dlpi_name, "appFw.so"))
         return 0;
-    if (!strstr(info->dlpi_name, "appFw.so"))
-        return 0;
-    *(uintptr_t *)data = (uintptr_t)info->dlpi_addr;
+    *out = (uintptr_t)info->dlpi_addr;
     return 1;
 }
 
-static int read_mem_status(uintptr_t off, void *dst, size_t len,
-                           PilotStatus *status)
+/* PilotApi.memory_read has a 4096-byte per-call ceiling. */
+static PilotStatus read_appfw(uintptr_t off, void *out, size_t len)
 {
+    if (!g_api || !g_api->memory_read || !out || !len)
+        return PILOT_STATUS_INVALID_ARGUMENT;
     size_t done = 0;
-
-    if (status)
-        *status = PILOT_STATUS_INVALID_ARGUMENT;
-    if (!g_api || !g_api->memory_read || !g_appfw_base)
-        return -1;
-    /*
-     * pilot_memory_read_impl() rejects any request longer than one page
-     * (locate_appfw_range(): "length > 4096"), and the menu table is
-     * 0x15480 bytes, so walk it in page sized chunks.
-     */
     while (done < len) {
         size_t chunk = len - done;
-        PilotStatus rc;
-
         if (chunk > 4096u)
             chunk = 4096u;
-        rc = g_api->memory_read(g_appfw_base + off + done,
-                                (uint8_t *)dst + done, chunk);
-        if (rc != PILOT_STATUS_OK) {
-            if (status)
-                *status = rc;
-            return -1;
-        }
+        PilotStatus st = g_api->memory_read(g_appfw_base + off + done,
+                                            (uint8_t *)out + done, chunk);
+        if (st != PILOT_STATUS_OK)
+            return st;
         done += chunk;
     }
-    if (status)
-        *status = PILOT_STATUS_OK;
-    return 0;
+    return PILOT_STATUS_OK;
 }
 
-static int read_mem(uintptr_t off, void *dst, size_t len)
+static PilotStatus read_slot(uintptr_t slot, uintptr_t *out)
 {
-    return read_mem_status(off, dst, len, NULL);
+    return read_appfw(slot, out, sizeof(*out));
 }
 
-static int page_protection(uintptr_t addr)
+static PilotStatus patch_slot(uintptr_t slot, uintptr_t expected,
+                              uintptr_t replacement)
 {
-    FILE *maps = fopen("/proc/self/maps", "r");
-    char line[512];
-    int prot = -1;
-
-    if (!maps)
-        return PROT_READ | PROT_WRITE;
-    while (fgets(line, sizeof(line), maps)) {
-        unsigned long start = 0;
-        unsigned long end = 0;
-        char perms[8] = { 0 };
-
-        if (sscanf(line, "%lx-%lx %7s", &start, &end, perms) != 3)
-            continue;
-        if (addr < (uintptr_t)start || addr >= (uintptr_t)end)
-            continue;
-        prot = 0;
-        if (perms[0] == 'r')
-            prot |= PROT_READ;
-        if (perms[1] == 'w')
-            prot |= PROT_WRITE;
-        if (perms[2] == 'x')
-            prot |= PROT_EXEC;
-        break;
-    }
-    fclose(maps);
-    return prot < 0 ? (PROT_READ | PROT_WRITE) : prot;
+    return g_api->memory_patch(g_appfw_base + slot, &expected, &replacement,
+                               sizeof(uintptr_t));
 }
 
-/*
- * pilot_memory_patch_impl() refuses anything longer than 64 bytes and the menu
- * group slot is 0x2E0, so the module opens the write window itself: look the
- * page protection up in /proc/self/maps, mprotect it writable, copy, restore.
- * appFw's .data.rel.ro is mapped read-only under RELRO, which is why the plain
- * memcpy would fault.
- */
-static int write_native(uintptr_t addr, const void *src, size_t len)
+static void publish(uintptr_t slot, uintptr_t original, uintptr_t replacement)
 {
-    long page_size = sysconf(_SC_PAGESIZE);
-    uintptr_t page;
-    uintptr_t end;
-    size_t span;
-    int prot;
-
-    if (page_size <= 0 || !len)
-        return -1;
-    page = addr & ~((uintptr_t)page_size - 1u);
-    end = (addr + len + (uintptr_t)page_size - 1u) &
-          ~((uintptr_t)page_size - 1u);
-    span = (size_t)(end - page);
-    prot = page_protection(addr);
-    if (mprotect((void *)page, span, prot | PROT_WRITE) != 0) {
-        log_msg("mprotect rw failed for %p", (void *)addr);
-        return -1;
-    }
-    memcpy((void *)addr, src, len);
-    __builtin___clear_cache((char *)addr, (char *)addr + len);
-    if (mprotect((void *)page, span, prot) != 0) {
-        log_msg("mprotect restore failed for %p", (void *)addr);
-        return -1;
-    }
-    return 0;
-}
-
-static int patch_mem(uintptr_t off, const void *src, size_t len)
-{
-    uint8_t *expected;
-    int failed;
-
-    if (!g_appfw_base || !len)
-        return -1;
-    expected = malloc(len);
-    if (!expected)
-        return -1;
-    if (read_mem(off, expected, len) != 0) {
-        free(expected);
-        return -1;
-    }
-    if (memcmp(expected, src, len) == 0) {
-        free(expected);
-        return 0;
-    }
-    failed = write_native(g_appfw_base + off, src, len) != 0;
-    free(expected);
-    return failed ? -1 : 0;
-}
-static uint32_t get_u32(const void *base, size_t off)
-{
-    uint32_t val = 0;
-
-    memcpy(&val, (const uint8_t *)base + off, sizeof(val));
-    return val;
-}
-
-static void put_u32(void *base, size_t off, uint32_t val)
-{
-    memcpy((uint8_t *)base + off, &val, sizeof(val));
-}
-
-static void put_u64(void *base, size_t off, uint64_t val)
-{
-    memcpy((uint8_t *)base + off, &val, sizeof(val));
-}
-
-/* ------------------------------------------------------------------ */
-/* RID -> text table                                                  */
-/* ------------------------------------------------------------------ */
-
-static void rid_text_set(uint32_t rid, const char *text)
-{
-    size_t i;
-    size_t slot;
-
-    if (!text)
+    if (g_publication_count >=
+        sizeof(g_publications) / sizeof(g_publications[0]))
         return;
-
-    pthread_mutex_lock(&g_lock);
-    for (i = 0; i < g_rid_text_count; ++i) {
-        if (g_rid_texts[i].rid == rid) {
-            strncpy(g_rid_text_pool[i], text, PILOT_RID_TEXT_MAX - 1u);
-            g_rid_text_pool[i][PILOT_RID_TEXT_MAX - 1u] = '\0';
-            g_rid_texts[i].text = g_rid_text_pool[i];
-            pthread_mutex_unlock(&g_lock);
-            return;
-        }
-    }
-    if (g_rid_text_count < sizeof(g_rid_texts) / sizeof(g_rid_texts[0])) {
-        slot = g_rid_text_count;
-        strncpy(g_rid_text_pool[slot], text, PILOT_RID_TEXT_MAX - 1u);
-        g_rid_text_pool[slot][PILOT_RID_TEXT_MAX - 1u] = '\0';
-        g_rid_texts[slot].rid = rid;
-        g_rid_texts[slot].text = g_rid_text_pool[slot];
-        g_rid_text_count++;
-    }
-    pthread_mutex_unlock(&g_lock);
+    Publication *p = &g_publications[g_publication_count++];
+    p->slot = slot;
+    p->original = original;
+    p->replacement = replacement;
 }
 
-static const char *rid_text_get(uint32_t rid)
+static void rollback_publications(void)
 {
-    size_t i;
-    const char *found = NULL;
-
-    pthread_mutex_lock(&g_lock);
-    for (i = 0; i < g_rid_text_count; ++i) {
-        if (g_rid_texts[i].rid == rid) {
-            found = g_rid_texts[i].text;
-            break;
-        }
+    while (g_publication_count) {
+        const Publication *p = &g_publications[--g_publication_count];
+        uintptr_t current = 0;
+        if (read_slot(p->slot, &current) == PILOT_STATUS_OK &&
+            current == p->replacement)
+            (void)patch_slot(p->slot, p->replacement, p->original);
     }
-    pthread_mutex_unlock(&g_lock);
-    return found;
 }
 
 /* ------------------------------------------------------------------ */
-/* TextSprite::setString(unsigned) hook                               */
+/* Manifest parsing (Pilot uses modules.txt with JSON content)         */
 /* ------------------------------------------------------------------ */
 
-typedef void *(*set_string_rid_fn)(void *self, uint32_t rid);
-typedef void *(*set_string_cstr_fn)(void *self, const char *text);
-
-static set_string_cstr_fn g_set_string_cstr;
-
-static void *pilot_set_string_rid_hook(void *self, uint32_t rid)
+static int read_pilot_file(const char *path, char *buf, size_t cap)
 {
-    set_string_rid_fn orig = (set_string_rid_fn)g_orig_set_string_rid;
-
-    if (!orig)
-        return NULL;
-
-    if (rid >= PILOT_RID_MENU_LABEL &&
-        rid <= PILOT_RID_LIST_ITEM_BASE + PILOT_RID_LIST_ITEM_MAX) {
-        const char *text = rid_text_get(rid);
-
-        if (text) {
-            if (!g_set_string_cstr)
-                g_set_string_cstr = (set_string_cstr_fn)dlsym(
-                    RTLD_DEFAULT, "_ZN2ux6gfxeng10TextSprite9setStringEPKc");
-            if (g_set_string_cstr)
-                return g_set_string_cstr(self, text);
-        }
-    }
-    return orig(self, rid);
-}
-
-static int __attribute__((unused)) install_set_string_hook(void)
-{
-    uintptr_t got = 0;
-    set_string_rid_fn hook = pilot_set_string_rid_hook;
-
-    if (read_mem(APPFW_GOT_SET_STRING_RID, &got, sizeof(got)) != 0) {
-        log_msg("setString GOT unreadable");
-        return -1;
-    }
-    if (!got) {
-        log_msg("setString GOT is null");
-        return -1;
-    }
-    if (patch_mem(APPFW_GOT_SET_STRING_RID, &hook, sizeof(hook)) != 0) {
-        log_msg("setString GOT patch failed");
-        return -1;
-    }
-    g_orig_set_string_rid = (void *)got;
-    log_msg("setString hook installed, original=%p", g_orig_set_string_rid);
-    return 0;
-}
-
-/* ------------------------------------------------------------------ */
-/* view_string::draw hook                                             */
-/* ------------------------------------------------------------------ */
-/*
- * Build with -DPILOT_A7C2_NO_INLINE_HOOK to keep only the GOT-level
- * setString hook.  Useful as a control build if the inline hook misbehaves
- * on a firmware revision whose prologue bytes we have not verified.
- */
-#ifndef PILOT_A7C2_NO_INLINE_HOOK
-/*
- * Every piece of menu text in A7C II finally goes through
- * `view_string::draw` at appFw + A7C2_VS_DRAW_OFF: it reads either a
- * text RID (+0x208) or a plain C string (+0x210) from the view object
- * and feeds a TextSprite with it.  Rewriting that pair *before* the
- * original runs is the A7C II equivalent of A6700's "patch the layout
- * item's RID": A7C II builds its screens from named widgets, so there
- * is no layout array to patch, but every text still passes here.
- */
-
-__attribute__((visibility("hidden"))) void *g_a7c2_vs_trampoline;
-static unsigned int g_a7c2_vs_bad_calls;
-static unsigned int g_a7c2_vs_hits;
-
-__attribute__((noinline, used)) static void a7c2_view_string_fixup(void *view)
-{
-    uint32_t rid;
-    const char *text;
-
-    /*
-     * A stray caller would otherwise fault on the very next access, exactly
-     * like the original prologue would; ignore anything that cannot be a
-     * user-space pointer so the camera keeps running.
-     */
-    if ((uintptr_t)view < 0x1000u || (uintptr_t)view >= (1ull << 48)) {
-        if (g_a7c2_vs_bad_calls++ == 0)
-            log_msg("view_string: unexpected view %p, ignored", view);
-        return;
-    }
-    rid = get_u32(view, A7C2_VS_RID_OFF);
-    if (rid < PILOT_RID_MENU_LABEL ||
-        rid > PILOT_RID_LIST_ITEM_BASE + PILOT_RID_LIST_ITEM_MAX)
-        return;
-    text = rid_text_get(rid);
-    if (!text)
-        return;
-    put_u32(view, A7C2_VS_RID_OFF, 0xFFFFFFFFu); /* fall back to the C string */
-    put_u64(view, A7C2_VS_CSTR_OFF, (uint64_t)(uintptr_t)text);
-    if (g_a7c2_vs_hits < 8u) {
-        ++g_a7c2_vs_hits;
-        log_msg("view_string: rid 0x%x -> \"%s\"", (unsigned)rid, text);
-    }
-}
-
-/*
- * AArch64 GCC does not implement __attribute__((naked)), so the entry
- * stub is emitted through a global asm block.  It saves the frame, lets
- * the C fixup rewrite the view object, then branches into the relocated
- * prologue in g_a7c2_vs_trampoline.
- */
-extern void a7c2_view_string_entry(void);
-
-__asm__(
-    ".text\n"
-    ".hidden a7c2_view_string_entry\n"
-    ".global a7c2_view_string_entry\n"
-    ".type   a7c2_view_string_entry, %function\n"
-    ".p2align 2\n"
-    "a7c2_view_string_entry:\n"
-    "  stp x29, x30, [sp, #-32]!\n"
-    "  mov x29, sp\n"
-    "  stp x0, x1, [sp, #16]\n"
-    "  bl  a7c2_view_string_fixup\n"
-    "  ldp x0, x1, [sp, #16]\n"
-    "  ldp x29, x30, [sp], #32\n"
-    "  adrp x16, g_a7c2_vs_trampoline\n"
-    "  ldr  x16, [x16, :lo12:g_a7c2_vs_trampoline]\n"
-    "  br  x16\n"
-    ".size a7c2_view_string_entry, .-a7c2_view_string_entry\n");
-
-/*
- * Row visibility: sub_1B60228() is the per-row gate used while the menu builds
- * its item list.  For every row it dereferences setting_desc (+0x08) or
- * non_setting_desc (+0x10) and calls into them; a descriptor that does not
- * match the native layout makes it walk off into the weeds (the observed
- * crash is a small odd value used as a "this" pointer).  Only two vtable slots
- * point at it, so hook those slots instead of the function body: no prologue
- * relocation, and every caller still enters through the vtable.
- */
-#define APPFW_MENU_ITEM_FN     0x1B60228ull
-#define APPFW_MENU_ITEM_SLOT_A 0x597DD90ull
-#define APPFW_MENU_ITEM_SLOT_B 0x597E940ull
-
-static uint64_t row_u64(const void *row, size_t off)
-{
-    uint64_t value = 0;
-
-    memcpy(&value, (const uint8_t *)row + off, sizeof(value));
-    return value;
-}
-typedef int64_t (*a7c2_menu_item_fn)(void *, uint32_t *, int, uint32_t *,
-                                     uint32_t *, uint32_t *);
-
-static a7c2_menu_item_fn g_menu_item_orig;
-static unsigned int g_menu_item_calls;
-
-static int64_t a7c2_menu_item_hook(void *a1, uint32_t *row, int mode,
-                                   uint32_t *out, uint32_t *a5, uint32_t *a6)
-{
-    /*
-     * The walker hands this gate the start of a 24-byte row: {u64 id,
-     * u64 setting_desc, u64 non_setting_desc}.  The id is the low half of the
-     * first field.
-     */
-    const uint8_t *rec = (const uint8_t *)row;
-    uint32_t id = get_u32(rec, 0);
-
-    if (mode == 0 && id >= PILOT_ITEM_ID_BASE &&
-        id < PILOT_ITEM_ID_BASE + (uint32_t)PILOT_ROWS_MAX &&
-        row_u64(rec, 8) == 0u) {
-        uint32_t index = id - PILOT_ITEM_ID_BASE;
-        uint32_t rid = PILOT_RID_LIST_ITEM_BASE + index;
-
-        log_msg("pilot row accepted: id=0x%x -> rid=0x%x", (unsigned)id,
-                (unsigned)rid);
-        *out = rid;
-        if ((*a6 % 7u) == 0u) {
-            ++*a5;
-        }
-        ++*a6;
-        out[1] = *a5;
-        return 1;
-    }
-    if (mode == 0 && g_menu_item_calls < 24u) {
-        log_msg("item: id=0x%x setting=0x%llx nonset=0x%llx",
-                (unsigned)id, (unsigned long long)row_u64(rec, 8),
-                (unsigned long long)row_u64(rec, 16));
-        ++g_menu_item_calls;
-    }
-    return g_menu_item_orig(a1, row, mode, out, a5, a6);
-}
-
-__attribute__((unused)) static int install_menu_item_hook(void)
-{
-    uint64_t slot_a = 0;
-    uint64_t slot_b = 0;
-    uint64_t want = (uint64_t)(g_appfw_base + APPFW_MENU_ITEM_FN);
-    uint64_t hook = (uint64_t)(uintptr_t)&a7c2_menu_item_hook;
-
-    if (read_mem(APPFW_MENU_ITEM_SLOT_A, &slot_a, sizeof(slot_a)) != 0 ||
-        read_mem(APPFW_MENU_ITEM_SLOT_B, &slot_b, sizeof(slot_b)) != 0) {
-        log_msg("menu item slots unreadable");
-        return -1;
-    }
-    if (slot_a != want || slot_b != want) {
-        log_msg("menu item slot mismatch: 0x%llx/0x%llx want 0x%llx",
-                (unsigned long long)slot_a, (unsigned long long)slot_b,
-                (unsigned long long)want);
-        return -1;
-    }
-    g_menu_item_orig = (a7c2_menu_item_fn)(uintptr_t)want;
-    if (write_native(g_appfw_base + APPFW_MENU_ITEM_SLOT_A, &hook,
-                     sizeof(hook)) != 0 ||
-        write_native(g_appfw_base + APPFW_MENU_ITEM_SLOT_B, &hook,
-                     sizeof(hook)) != 0) {
-        log_msg("menu item hook write failed");
-        return -1;
-    }
-    log_msg("menu item hook installed, original=0x%llx",
-            (unsigned long long)want);
-    return 0;
-}
-static int __attribute__((unused)) install_view_string_hook(void)
-{
-    static const uint32_t prologue[4] = {
-        0xA9AD7BFDu, /* stp x29, x30, [sp, #-0x130]! */
-        0x910003FDu, /* mov x29, sp                 */
-        0x39481001u, /* ldrb w1, [x0, #0x204]       */
-        0xA90153F3u, /* stp x19, x20, [sp, #-0x120] */
-    };
-    uintptr_t target = g_appfw_base + A7C2_VS_DRAW_OFF;
-    uint8_t patch[16];
-    uint32_t seen[4];
-    uint32_t header[2];
-    uint64_t cont;
-    uint64_t hook;
-    uint32_t *page;
-    void *raw;
-
-    if (g_api->memory_read((uint64_t)target, seen, sizeof(seen)) !=
-        PILOT_STATUS_OK) {
-        log_msg("view_string: prologue unreadable");
-        return -1;
-    }
-    if (memcmp(seen, prologue, sizeof(prologue)) != 0) {
-        log_msg("view_string: unexpected prologue, hook skipped");
-        return -1;
-    }
-
-    raw = mmap(NULL, 4096, PROT_READ | PROT_WRITE | PROT_EXEC,
-               MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (raw == MAP_FAILED) {
-        log_msg("view_string: mmap failed");
-        return -1;
-    }
-    page = (uint32_t *)raw;
-    cont = (uint64_t)target + 16u;
-    page[0] = prologue[0];
-    page[1] = prologue[1];
-    page[2] = prologue[2];
-    page[3] = prologue[3];
-    page[4] = 0x58000050u; /* ldr x16, #8 */
-    page[5] = 0xD61F0200u; /* br  x16     */
-    memcpy(&page[6], &cont, sizeof(cont));
-    g_a7c2_vs_trampoline = page;
-    __builtin___clear_cache((char *)page, (char *)page + 32);
-
-    hook = (uint64_t)(uintptr_t)a7c2_view_string_entry;
-    header[0] = 0x58000050u;
-    header[1] = 0xD61F0200u;
-    memcpy(patch, header, sizeof(header));
-    memcpy(&patch[8], &hook, sizeof(hook));
-    if (g_api->memory_patch((uint64_t)target, seen, patch, sizeof(patch)) !=
-        PILOT_STATUS_OK) {
-        log_msg("view_string: patch failed, hook skipped");
-        return -1;
-    }
-    __builtin___clear_cache((char *)target, (char *)target + 16);
-    log_msg("view_string hook at %p", (void *)target);
-    return 0;
-}
-#endif /* PILOT_A7C2_NO_INLINE_HOOK */
-
-/* ------------------------------------------------------------------ */
-/* Menu descriptors                                                   */
-/* ------------------------------------------------------------------ */
-
-/* ------------------------------------------------------------------ */
-/* Module list from the Pilot manifest                                */
-/* ------------------------------------------------------------------ */
-/*
- * The A6700 backend reads <drive>:/pilot/modules.json through the native
- * Fsys_* entry points and turns every entry into one list row.  The A7C II
- * exposes the same entry points, so the read is replayed here.  The
- * manifest is modules.txt because the camera refuses to open .json, while
- * its contents are still a JSON object.
- */
-
-#define PILOT_ROWS_FALLBACK 4u
-
-static char g_mod_names[PILOT_ROWS_MAX][32];
-static size_t g_mod_count;
-static unsigned char g_mod_disabled[PILOT_ROWS_MAX];
-static int g_all_disabled;
-
-static char pilot_drive_letter(void)
-{
-    char dir[128];
-
-    if (g_api && g_api->get_module_dir &&
-        g_api->get_module_dir("menu_ui", dir, sizeof(dir)) ==
-            PILOT_STATUS_OK &&
-        ((dir[0] >= 'A' && dir[0] <= 'Z') ||
-         (dir[0] >= 'a' && dir[0] <= 'z')))
-        return dir[0];
-    return 'A';
-}
-
-/* True when the path can be opened at all.  The launcher marks a disabled
- * module with an empty "disable" file, so existence is the whole signal. */
-static int pilot_write_marker(const char *path)
-{
-    typedef int (*fsys_open_fn)(const char *, void **, int);
-    typedef int (*fsys_write_fn)(void *, const void *, size_t);
-    typedef int (*fsys_flush_fn)(void *);
-    typedef int (*fsys_close_fn)(void *);
-    fsys_open_fn f_open = (fsys_open_fn)dlsym(RTLD_DEFAULT, "Fsys_Open");
-    fsys_write_fn f_write = (fsys_write_fn)dlsym(RTLD_DEFAULT, "Fsys_Write");
-    fsys_flush_fn f_flush = (fsys_flush_fn)dlsym(RTLD_DEFAULT, "Fsys_Flush");
-    fsys_close_fn f_close = (fsys_close_fn)dlsym(RTLD_DEFAULT, "Fsys_Close");
-    void *handle = NULL;
-    const unsigned char zero = 0;
-    int ok = 1;
-
-    if (!path || !f_open || !f_write)
+    if (!path || !buf || cap < 2u)
         return 0;
-    if (f_open(path, &handle, 0xe) != 0 || !handle)
-        return 0;
-    if (f_write(handle, &zero, 1) != 1)
-        ok = 0;
-    if (f_flush && f_flush(handle) != 0)
-        ok = 0;
-    if (f_close && f_close(handle) != 0)
-        ok = 0;
-    return ok;
-}
+    if (g_api && g_api->file && g_api->file->read &&
+        g_api->file->read(g_api->file, path, buf, cap) == PILOT_STATUS_OK)
+        return buf[0] != '\0';
 
-static int pilot_remove_marker(const char *path)
-{
-    typedef int (*fsys_remove_fn)(const char *);
-    fsys_remove_fn f_remove =
-        (fsys_remove_fn)dlsym(RTLD_DEFAULT, "Fsys_Remove");
-    return f_remove && f_remove(path) == 0;
-}
-
-static int pilot_path_exists(const char *path)
-{
-    typedef int (*fsys_open_fn)(const char *, void **, int);
-    typedef int (*fsys_close_fn)(void *);
-    fsys_open_fn f_open;
-    fsys_close_fn f_close;
-    void *handle = NULL;
-
-    if (!path)
-        return 0;
-    f_open = (fsys_open_fn)dlsym(RTLD_DEFAULT, "Fsys_Open");
-    f_close = (fsys_close_fn)dlsym(RTLD_DEFAULT, "Fsys_Close");
-    if (!f_open)
-        return 0;
-    if (f_open(path, &handle, 1) != 0 || !handle)
-        return 0;
-    if (f_close)
-        f_close(handle);
-    return 1;
-}
-
-static int read_manifest(const char *path, char *buf, size_t cap)
-{
     typedef int (*fsys_open_fn)(const char *, void **, int);
     typedef int (*fsys_read_fn)(void *, void *, size_t);
     typedef int (*fsys_close_fn)(void *);
-    fsys_open_fn f_open;
-    fsys_read_fn f_read;
-    fsys_close_fn f_close;
-    void *handle = NULL;
-    size_t total = 0;
-
-    if (!path || !buf || cap < 2u)
-        return 0;
-
-    f_open = (fsys_open_fn)dlsym(RTLD_DEFAULT, "Fsys_Open");
-    f_read = (fsys_read_fn)dlsym(RTLD_DEFAULT, "Fsys_Read");
-    f_close = (fsys_close_fn)dlsym(RTLD_DEFAULT, "Fsys_Close");
+    fsys_open_fn f_open = (fsys_open_fn)dlsym(RTLD_DEFAULT, "Fsys_Open");
+    fsys_read_fn f_read = (fsys_read_fn)dlsym(RTLD_DEFAULT, "Fsys_Read");
+    fsys_close_fn f_close = (fsys_close_fn)dlsym(RTLD_DEFAULT, "Fsys_Close");
     if (!f_open || !f_read || !f_close)
         return 0;
-
-    if (f_open(path, &handle, 1) != 0 || !handle)
+    void *h = NULL;
+    if (f_open(path, &h, 1) != 0 || !h)
         return 0;
-
+    size_t total = 0;
     while (total + 1u < cap) {
-        int n = f_read(handle, buf + total, cap - 1u - total);
-
+        int n = f_read(h, buf + total, cap - 1u - total);
         if (n <= 0)
             break;
         total += (size_t)n;
     }
-    f_close(handle);
+    (void)f_close(h);
     buf[total] = '\0';
     return total > 0u;
 }
 
+static void ensure_drive_letter(void)
+{
+    char dir[128];
+    char stem[64];
+    Dl_info info;
+    const char *name = "pilot_menu_ui";
+
+    /* Resolve this DSO's own stem (e.g. MNUI.so -> MNUI) so the framework
+     * reuses the module directory it already created.  Passing a hardcoded
+     * "menu_ui" created a second, unused A:/pilot/modules/menu_ui directory
+     * on every boot (visible in the 2026-12-01 camera log). */
+    if (dladdr(&PILOT_MODULE_MODEL_FN[0], &info) && info.dli_fname) {
+        const char *base = strrchr(info.dli_fname, '/');
+        base = base ? base + 1 : info.dli_fname;
+        size_t n = 0;
+        while (base[n] && base[n] != '.' && n + 1u < sizeof(stem)) {
+            stem[n] = base[n];
+            ++n;
+        }
+        stem[n] = '\0';
+        if (n)
+            name = stem;
+    }
+    if (g_api && g_api->get_module_dir &&
+        g_api->get_module_dir(name, dir, sizeof(dir)) == PILOT_STATUS_OK &&
+        ((dir[0] >= 'A' && dir[0] <= 'Z') ||
+         (dir[0] >= 'a' && dir[0] <= 'z')))
+        g_drive_letter = dir[0];
+}
+
 static void add_module_name(const char *start, size_t len)
 {
-    char name[sizeof(g_mod_names[0])];
-    size_t n = len;
-
-    if (n >= sizeof(name))
-        n = sizeof(name) - 1u;
-    memcpy(name, start, n);
-    name[n] = '\0';
-    if (n >= 3u && strcmp(name + n - 3u, ".so") == 0)
-        name[n - 3u] = '\0';
-    if (!name[0])
+    if (!len || g_mod_count >= A7C2_PILOT_MODULES_MAX)
         return;
-
-    n = strlen(name);
-    if (n >= sizeof(g_mod_names[0]))
-        n = sizeof(g_mod_names[0]) - 1u;
-    memcpy(g_mod_names[g_mod_count], name, n);
-    g_mod_names[g_mod_count][n] = '\0';
+    if (len >= sizeof(g_mod_names[0]))
+        len = sizeof(g_mod_names[0]) - 1u;
+    memcpy(g_mod_names[g_mod_count], start, len);
+    g_mod_names[g_mod_count][len] = '\0';
     ++g_mod_count;
 }
 
+/* Accept {"modules":["a.so","b.so"]} and ["a.so","b.so"]. */
 static void parse_manifest(const char *json)
 {
-    const char *p;
-
-    if (!json)
-        return;
-    p = strstr(json, "\"modules\"");
+    const char *p = json;
     if (!p)
         return;
-    p = strchr(p, '[');
-    if (!p)
-        return;         /* object form: not a list of module names */
+    const char *key = strstr(p, "\"modules\"");
+    if (key) {
+        p = strchr(key, '[');
+        if (!p)
+            return;
+    } else {
+        p = strchr(p, '[');
+        if (!p)
+            return;
+    }
     ++p;
-
-    while (*p && g_mod_count < PILOT_ROWS_MAX) {
-        const char *start;
-
+    while (*p && *p != ']') {
+        while (*p && *p != '"' && *p != ']')
+            ++p;
+        if (*p != '"')
+            break;
+        const char *start = ++p;
         while (*p && *p != '"')
             ++p;
-        if (!*p)
-            break;
-        start = ++p;
-        while (*p && *p != '"')
-            ++p;
-        if (!*p)
-            break;
         add_module_name(start, (size_t)(p - start));
-        ++p;
-        while (*p && *p != ',' && *p != ']')
+        if (*p == '"')
             ++p;
-        if (*p != ',')
-            break;
-        ++p;
     }
 }
 
-static void load_modules(void)
+static void load_manifest(void)
 {
-    static const char *const k_leaves[] = {"txt", "json"};
-    char json[2048];
-    char path[128];
-    char drive = pilot_drive_letter();
-    size_t i;
-
-    memset(g_mod_names, 0, sizeof(g_mod_names));
-    g_mod_count = 0;
-    for (i = 0; i < sizeof(k_leaves) / sizeof(k_leaves[0]); ++i) {
-        snprintf(path, sizeof(path), "%c:/pilot/modules.%s", drive,
-                 k_leaves[i]);
-        if (!read_manifest(path, json, sizeof(json)))
-            continue;
-        parse_manifest(json);
-        if (g_mod_count)
-            break;
-    }
-    snprintf(path, sizeof(path), "%c:/pilot/disable", drive);
-    g_all_disabled = pilot_path_exists(path);
-    for (i = 0; i < g_mod_count; ++i) {
-        snprintf(path, sizeof(path), "%c:/pilot/modules/%.*s/disable", drive,
-                 (int)(sizeof(g_mod_names[0]) - 1u), g_mod_names[i]);
-        g_mod_disabled[i] = (unsigned char)pilot_path_exists(path);
-    }
-    log_msg("manifest: %u module(s), global disable=%d",
-            (unsigned)g_mod_count, g_all_disabled);
-}
-
-/*
- * Build one non-setting descriptor.  The layout follows the decoded A7C2
- * samples: +0x00 label RID, +0x0C screen id opened on select, +0x20 the
- * availability callback.  Everything else stays zero, which is what the
- * A6700 module does as well.
- */
-#ifdef PILOT_A7C2_ENABLE_MENU_INJECT
-/*
- * A zero filled descriptor is rejected with "this function is prohibited", so
- * start from a native non-setting descriptor and only override the two fields
- * we own.  The permission words in the template stay as the firmware shipped
- * them.
- */
-#define APPFW_NONSETTING_DESC_TEMPLATE 0x5A80DB0ull
-
-#define APPFW_DESC_REGION_OFF          0x3Aull
-#define APPFW_DESC_REGION_COUNT        19u
-
-static void fill_desc(uint8_t *desc, uint32_t label_rid, uint32_t screen_id)
-{
-    size_t i;
-
-    if (!desc)
-        return;
-
-    if (read_mem((uintptr_t)APPFW_NONSETTING_DESC_TEMPLATE, desc,
-                 APPFW_DESC_SIZE) != 0) {
-        memset(desc, 0, APPFW_DESC_SIZE);
-    }
-    put_u32(desc, APPFW_DESC_LABEL_RID_OFF, label_rid);
-    put_u32(desc, APPFW_DESC_SCREEN_ID_OFF, screen_id);
-    put_u32(desc, APPFW_DESC_SCREEN_ID_OFF + 4u, screen_id);
-    put_u64(desc, APPFW_DESC_VISIBILITY_OFF,
-            (uint64_t)(g_appfw_base + APPFW_VISIBILITY_OK_OFF));
-    /*
-     * The per-region visibility table (u16 entries from +0x3A) is what the
-     * native "can this entry be used" test reads at click time.  The walker
-     * lets our row through because the hook answers for it, but the click
-     * path asks the real gate, so every region has to say yes.
-     */
-    for (i = 0; i < APPFW_DESC_REGION_COUNT; ++i) {
-        put_u32(desc, APPFW_DESC_REGION_OFF + (size_t)i * 2u, 1u);
-    }
-}
-
-/* ------------------------------------------------------------------ */
-/* Menu group injection                                               */
-/* ------------------------------------------------------------------ */
-
-/*
- * Never touch the category group count.  sub_1B5AC70() walks count groups and
- * indexes a caller supplied buffer as a3[7570 + group] / a3[946 * group + ...];
- * one extra group runs off the end of that buffer and the menu crashes on the
- * next key press.  Appending rows to an existing group only feeds the per-group
- * walker, so it stays inside the native allocation.
- */
-/*
- * Append one group to category 0 by writing the native table in place.  The
- * category count is the one field the native walker trusts, so the new group
- * is fully written first and only then does the count go from N to N+1.
- *
- * A redirected GOT copy is not enough here: five call sites reach the table
- * through adrp/add on the literal address and only one goes through the GOT,
- * so a private copy leaves the rest of the UI reading the untouched original.
- */
-/*
- * Never grow the category count.  The native walker in sub_1B5AC70() treats
- * the count as authoritative for several parallel arrays, and four other
- * functions reach the table through adrp/add on the literal address, so a
- * count bump makes half the UI read a group the other half never sized for.
- * Rows, on the other hand, are walked one at a time, so appending rows to the
- * existing category-0 slot 0 keeps every reader consistent.
- *
- * The appended rows carry setting_desc = 0, which normally makes the per-row
- * gate bail out; a7c2_menu_item_hook() recognises their ids and answers for
- * them before that gate runs.
- */
-static int install_menu_group(void)
-{
-    uintptr_t got = 0;
-    uintptr_t group;
-    uint8_t old_buf[APPFW_MENU_GROUP_SIZE];
-    uint8_t new_buf[APPFW_MENU_GROUP_SIZE];
-    uint32_t rows = 0;
-    uint32_t spare[APPFW_MENU_MAX_ROWS];
-    uint32_t spare_count = 0;
-    uint32_t i;
-
-    if (read_mem(APPFW_GOT_MENU_TABLE, &got, sizeof(got)) != 0) {
-        log_msg("menu table GOT unreadable");
-        return -1;
-    }
-    if (got != g_appfw_base + APPFW_MENU_TABLE_OFF) {
-        log_msg("menu table GOT mismatch: %p != %p", (void *)got,
-                (void *)(g_appfw_base + APPFW_MENU_TABLE_OFF));
-        return -1;
-    }
-
-    /*
-     * "My Menu" (category 0) is the only page the native code renders through
-     * a fixed six-widget loop, so its row count must stay untouched.  Empty
-     * rows there are placeholders nobody fills in, which makes them the safest
-     * landing spot: swapping a placeholder keeps both the row count and the
-     * widget count intact.
-     */
-    group = (uintptr_t)APPFW_MENU_TABLE_OFF +
-            (uintptr_t)APPFW_MENU_CAT_BASE_OFF +
-            (uintptr_t)APPFW_MENU_CAT_GROUP_OFF;
-    if (read_mem(group, old_buf, sizeof(old_buf)) != 0) {
-        log_msg("group unreadable at +0x%x", (unsigned)group);
-        return -1;
-    }
-    rows = get_u32(old_buf, APPFW_MENU_GROUP_ROWS_OFF);
-    log_msg("cat0 slot0: rows=%u rid=0x%x index=0x%x", (unsigned)rows,
-            (unsigned)get_u32(old_buf, APPFW_MENU_GROUP_RID_OFF),
-            (unsigned)get_u32(old_buf, APPFW_MENU_GROUP_INDEX_OFF));
-    if (rows > APPFW_MENU_MAX_ROWS) {
-        log_msg("group looks wrong: rows=%u (offset bug?)", (unsigned)rows);
-        return -1;
-    }
-
-    for (i = 0; i < rows; ++i) {
-        size_t off = APPFW_MENU_GROUP_ENTRY_OFF +
-                     (size_t)i * APPFW_MENU_ROW_SIZE;
-
-        if (get_u32(old_buf, off) == 0u && row_u64(old_buf, off + 8u) == 0u) {
-            spare[spare_count++] = i;
+    char path[64];
+    char buf[2048];
+    ensure_drive_letter();
+    (void)snprintf(path, sizeof(path), "%c:/pilot/modules.txt",
+                   g_drive_letter);
+    if (!read_pilot_file(path, buf, sizeof(buf))) {
+        (void)snprintf(path, sizeof(path), "%c:/pilot/modules.json",
+                       g_drive_letter);
+        if (!read_pilot_file(path, buf, sizeof(buf))) {
+            add_module_name("pilot_menu_ui.so", sizeof("pilot_menu_ui.so") - 1u);
+            ui_log(LOG_PREFIX "manifest unavailable, using single fallback row");
+            return;
         }
     }
-    log_msg("cat0 slot0 spare rows: %u", (unsigned)spare_count);
-
-    g_row_count = g_mod_count ? g_mod_count : PILOT_ROWS_FALLBACK;
-    if (spare_count == 0u && rows > 0u) {
-        /*
-         * "My Menu" is full: take over its last entry instead of giving up.
-         * One default shortcut is lost, but the row count and the widget count
-         * both stay intact, which is what keeps the native page stable.
-         */
-        log_msg("cat0 slot0 is full, taking over the last entry");
-        spare[spare_count++] = rows - 1u;
-    }
-    if (g_row_count > spare_count) {
-        if (spare_count == 0u) {
-            log_msg("no usable row in cat0 slot0, giving up");
-            return -1;
-        }
-        log_msg("clamping %u rows to %u slot(s)", (unsigned)g_row_count,
-                (unsigned)spare_count);
-        g_row_count = spare_count;
-    }
-    g_desc_pool = calloc(g_row_count, APPFW_DESC_SIZE);
-    if (!g_desc_pool) {
-        log_msg("descriptor pool allocation failed");
-        return -1;
-    }
-
-    memcpy(new_buf, old_buf, sizeof(new_buf));
-    if (get_u32(new_buf, APPFW_MENU_GROUP_RID_OFF) == 0u) {
-        put_u32(new_buf, APPFW_MENU_GROUP_RID_OFF, PILOT_RID_MENU_LABEL);
-    }
-    if (get_u32(new_buf, APPFW_MENU_GROUP_INDEX_OFF) == 0u) {
-        put_u32(new_buf, APPFW_MENU_GROUP_INDEX_OFF, 0x41u);
-    }
-    for (i = 0; i < (uint32_t)g_row_count; ++i) {
-        uint8_t *desc = g_desc_pool + (size_t)i * APPFW_DESC_SIZE;
-        size_t row_off = APPFW_MENU_GROUP_ENTRY_OFF +
-                         (size_t)spare[i] * APPFW_MENU_ROW_SIZE;
-
-        fill_desc(desc, PILOT_RID_LIST_ITEM_BASE + i, APPFW_ITEM_SCREEN_ID);
-        put_u64(new_buf, row_off + 0u, PILOT_ITEM_ID_BASE + i);
-        put_u64(new_buf, row_off + 8u, 0);              /* setting_desc     */
-        put_u64(new_buf, row_off + 16u, (uint64_t)(uintptr_t)desc);
-    }
-
-    log_hex("old-group", old_buf, 48);
-    log_hex("new-group", new_buf, 48);
-    log_hex("desc0", g_desc_pool, 48);
-
-    if (patch_mem(group, new_buf, sizeof(new_buf)) != 0) {
-        log_msg("group patch failed at +0x%x", (unsigned)group);
-        return -1;
-    }
-
-    log_msg("filled %u spare row(s) in cat0 slot0, rows stays %u",
-            (unsigned)g_row_count, (unsigned)rows);
-    return 0;
-}
-#endif /* PILOT_A7C2_ENABLE_MENU_INJECT */
-
-/* ------------------------------------------------------------------ */
-/* Pilot option pages                                                 */
-/* ------------------------------------------------------------------ */
-
-static const char *const k_themes[] = {"Dark", "Light", "Auto"};
-
-static void on_theme_change(PilotUiOption *opt, void *user)
-{
-    (void)user;
-    if (opt && opt->value >= 0 &&
-        (size_t)opt->value < sizeof(k_themes) / sizeof(k_themes[0]))
-        rid_text_set(PILOT_RID_LIST_ITEM_BASE + 1u, k_themes[opt->value]);
+    parse_manifest(buf);
+    if (g_mod_count == 0u)
+        add_module_name("pilot_menu_ui.so", sizeof("pilot_menu_ui.so") - 1u);
+    ui_logf(LOG_PREFIX "manifest: %zu module(s)", g_mod_count);
 }
 
-static PilotUiOption g_options[] = {
-    {"Pilot menu theme", PILOT_UI_OPT_ENUM, 0, k_themes,
-     sizeof(k_themes) / sizeof(k_themes[0]), NULL, on_theme_change, NULL},
-    {"Pilot overlay", PILOT_UI_OPT_BOOL, 1, NULL, 0, NULL, NULL, NULL},
+/* ------------------------------------------------------------------ */
+/* Himpq-style declarative root page                                  */
+/* ------------------------------------------------------------------ */
+
+static PilotUiComponent g_root_components[A7C2_PILOT_MODULES_MAX];
+static PilotUiPage g_root_page = {
+    .kind = PILOT_UI_PAGE_LIST,
+    .title = PILOT_MENU_TITLE_DEFAULT,
+    .content = NULL,
+    .summary = NULL,
+    .components = g_root_components,
+    .component_count = 0,
+    .on_select = NULL,
+    .build_dynamic = NULL,
+    .user_data = NULL,
 };
 
-static void register_options(void)
-{
-    PilotStatus st = pilot_ui_register_options(
-        "pilot_menu_ui.so", g_options,
-        sizeof(g_options) / sizeof(g_options[0]));
+/* ------------------------------------------------------------------ */
+/* Phase 1: preflight (zero writes)                                    */
+/* ------------------------------------------------------------------ */
 
-    if (st == PILOT_STATUS_OK)
-        log_msg("options registered");
-    else
-        log_msg("option registration failed, status=%d", (int)st);
+static const Point k_points[] = {
+    { "page table GOT",  A7C2_GOT_PAGE_TABLE,      A7C2_PAGE_TABLE_OFF,      0 },
+    { "menu table GOT",  A7C2_GOT_MENU_TABLE,      A7C2_MENU_TABLE_OFF,      0 },
+    { "layout A GOT",    A7C2_GOT_LAYOUT_A,        A7C2_LAYOUT_A_OFF,        0 },
+    { "layout B GOT",    A7C2_GOT_LAYOUT_B,        A7C2_LAYOUT_B_OFF,        0 },
+    { "name table GOT",  A7C2_GOT_NAME_TABLE,      A7C2_NAME_TABLE_OFF,      0 },
+    { "member dispatch", A7C2_GOT_MEMBER_DISPATCH, A7C2_MEMBER_DISPATCH_OFF, 0 },
+    { "root enter",      A7C2_GOT_ROOT_ENTER,      A7C2_ROOT_ENTER_OFF,      0 },
+    { "open screen",     A7C2_GOT_OPEN_SCREEN,     A7C2_OPEN_SCREEN_OFF,     0 },
+    { "alias",           A7C2_GOT_ALIAS,           A7C2_ALIAS_OFF,           0 },
+    { "normal",          A7C2_GOT_NORMAL,          A7C2_NORMAL_OFF,          0 },
+    { "reverse",         A7C2_GOT_REVERSE,         A7C2_REVERSE_OFF,         0 },
+    { "builder",         A7C2_GOT_BUILDER,         A7C2_BUILDER_OFF,         0 },
+    { "primary factory", A7C2_SLOT_PRIMARY_FACTORY,A7C2_PRIMARY_FACTORY_OFF, 0 },
+    { "list P factory",  A7C2_SLOT_LIST_P_FACTORY, A7C2_LIST_P_FACTORY_OFF,  0 },
+    { "list C factory",  A7C2_SLOT_LIST_C_FACTORY, A7C2_LIST_C_FACTORY_OFF,  0 },
+    { "setString(uint)", A7C2_GOT_SET_STRING_RID,  0,                        1 },
+    { "setString(cstr)", A7C2_GOT_SET_STRING_CSTR, 0,                        1 },
+};
+
+/* Verify the two 12-item layout arrays: each item has the 0xB81 / 0x250E
+ * marker pair at a fixed 0x34 stride.  This is the check that overturns the
+ * old "A7C II has no layout arrays" conclusion. */
+static int check_layout_signature(const uint8_t *buf, const char *label)
+{
+    for (uint32_t i = 0; i < A7C2_LAYOUT_ITEM_COUNT; ++i) {
+        const uint8_t *item = buf + (size_t)i * A7C2_LAYOUT_ITEM_SIZE;
+        uint32_t mark1 = 0, mark2 = 0;
+        memcpy(&mark1, item + A7C2_LAYOUT_MARK1_OFF, sizeof(mark1));
+        memcpy(&mark2, item + A7C2_LAYOUT_MARK2_OFF, sizeof(mark2));
+        if (mark1 != A7C2_LAYOUT_MARK1 || mark2 != A7C2_LAYOUT_MARK2) {
+            ui_logf(LOG_PREFIX "preflight: %s item %u marker mismatch "
+                    "(%08x/%08x)", label, i, mark1, mark2);
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int phase_preflight(void)
+{
+    for (size_t i = 0; i < sizeof(k_points) / sizeof(k_points[0]); ++i) {
+        const Point *p = &k_points[i];
+        uintptr_t value = 0;
+        if (read_slot(p->slot, &value) != PILOT_STATUS_OK) {
+            ui_logf(LOG_PREFIX "preflight: %s unreadable", p->name);
+            return 0;
+        }
+        if (p->runtime_value) {
+            if (!value) {
+                ui_logf(LOG_PREFIX "preflight: %s unresolved", p->name);
+                return 0;
+            }
+            continue;
+        }
+        uintptr_t expected = g_appfw_base + p->expected;
+        if (value != expected) {
+            ui_logf(LOG_PREFIX "preflight: %s = %p expected %p",
+                    p->name, (void *)value, (void *)expected);
+            return 0;
+        }
+    }
+
+    if (read_appfw(A7C2_LAYOUT_A_OFF, g_layout_a, sizeof(g_layout_a)) !=
+            PILOT_STATUS_OK ||
+        read_appfw(A7C2_LAYOUT_B_OFF, g_layout_b, sizeof(g_layout_b)) !=
+            PILOT_STATUS_OK ||
+        read_appfw(A7C2_NAME_TABLE_OFF, g_name_table, sizeof(g_name_table)) !=
+            PILOT_STATUS_OK) {
+        ui_log(LOG_PREFIX "preflight: layout/name table read failed");
+        return 0;
+    }
+    if (!check_layout_signature(g_layout_a, "layout A") ||
+        !check_layout_signature(g_layout_b, "layout B"))
+        return 0;
+
+    /* menu table: cat0 has exactly one group and slot 1 is all zero. */
+    uint32_t cat_count = 0, group_count = 0;
+    if (read_appfw(A7C2_MENU_TABLE_OFF, &cat_count, sizeof(cat_count)) !=
+            PILOT_STATUS_OK ||
+        read_appfw(A7C2_MENU_TABLE_OFF + A7C2_MENU_CAT_BASE_OFF +
+                   A7C2_MENU_CAT_COUNT_OFF, &group_count,
+                   sizeof(group_count)) != PILOT_STATUS_OK) {
+        ui_log(LOG_PREFIX "preflight: menu header unreadable");
+        return 0;
+    }
+    if (cat_count != 8u || group_count != 1u) {
+        ui_logf(LOG_PREFIX "preflight: menu cat=%u groups=%u",
+                cat_count, group_count);
+        return 0;
+    }
+    uint8_t slot[A7C2_MENU_GROUP_SIZE];
+    if (read_appfw(A7C2_MENU_TABLE_OFF + A7C2_MENU_PILOT_SLOT_OFF, slot,
+                   sizeof(slot)) != PILOT_STATUS_OK) {
+        ui_log(LOG_PREFIX "preflight: pilot slot unreadable");
+        return 0;
+    }
+    for (size_t i = 0; i < sizeof(slot); ++i) {
+        if (slot[i]) {
+            ui_log(LOG_PREFIX "preflight: pilot slot not empty");
+            return 0;
+        }
+    }
+
+    /* page table: 0x2CB carries its own sid at +0x20. */
+    uint32_t sid = 0;
+    if (read_appfw(A7C2_SLOT_LIST_P_FACTORY + A7C2_PAGE_SID_OFF, &sid,
+                   sizeof(sid)) != PILOT_STATUS_OK ||
+        sid != A7C2_SCREEN_ITEM_LIST) {
+        ui_logf(LOG_PREFIX "preflight: 0x2CB page sid=%08x", sid);
+        return 0;
+    }
+
+    /* view_string::draw prologue (single text path on A7C II). */
+    static const uint8_t k_vs_prologue[16] = {
+        0xfd, 0x7b, 0xad, 0xa9, 0xfd, 0x03, 0x00, 0x91,
+        0x01, 0x10, 0x48, 0x39, 0xf3, 0x53, 0x01, 0xa9
+    };
+    uint8_t prologue[16];
+    if (read_appfw(A7C2_VIEW_STRING_DRAW_OFF, prologue, sizeof(prologue)) !=
+            PILOT_STATUS_OK ||
+        memcmp(prologue, k_vs_prologue, sizeof(prologue)) != 0) {
+        ui_log(LOG_PREFIX "preflight: view_string::draw prologue mismatch");
+        return 0;
+    }
+
+    g_phase_mask |= 1u << 0;
+    ui_log(LOG_PREFIX "preflight: all points verified");
+    return 1;
 }
 
 /* ------------------------------------------------------------------ */
-/* Native runtime menu entry (A7C II 2.01)                             */
+/* Phase 2: clone + correct the four tables                           */
 /* ------------------------------------------------------------------ */
-/*
- * The static menu table cannot host a custom row: the firmware derives a
- * row's name and click target from its numeric id (compiled-in switch), not
- * from the descriptor.  The verified route is the runtime primary-menu cache:
- * append item 0x601 to group 7 / page 12 and teach the native lookup helpers
- * (alias/normal/reverse) and setString to use a Pilot-owned record and text.
- * Every address used below was byte-checked against appFw.so 2.01 in IDA.
- */
-#define A7C2_OPEN_SCREEN_SLOT      0x5B0C498ull
-#define A7C2_OPEN_SCREEN_IMPL      0x1E77DD8ull
 
-extern void pilot_native_menu_refresh_modules(void);
-extern void pilot_native_model_set_trace(void (*trace)(const char *, const char *));
-extern void pilot_native_model_invalidate(void);
-extern void pilot_native_menu_set_value(uint32_t value);
+static int phase_clone_tables(void)
+{
+    if (read_appfw(A7C2_MENU_TABLE_OFF, g_menu_table, sizeof(g_menu_table)) !=
+            PILOT_STATUS_OK ||
+        read_appfw(A7C2_PAGE_TABLE_OFF, g_page_table, sizeof(g_page_table)) !=
+            PILOT_STATUS_OK) {
+        ui_log(LOG_PREFIX "clone: table read failed");
+        return 0;
+    }
 
+#ifdef PILOT_A7C2_MENU_TABLE_GOT
+    /* Inject one group row into the verified-free cat0 slot 1.  Only useful
+     * when the clone is actually published (experimental switch above). */
+    uint8_t *slot = g_menu_table + A7C2_MENU_PILOT_SLOT_OFF;
+    uint32_t group_id = A7C2_MENU_PILOT_GROUP_ID;
+    uint32_t label_rid = A7C2_PILOT_RID_MENU_TITLE;
+    uint32_t rows = A7C2_MENU_PILOT_ROWS;
+    memcpy(slot + A7C2_MENU_GROUP_INDEX_OFF, &group_id, sizeof(group_id));
+    memcpy(slot + A7C2_MENU_GROUP_RID_OFF, &label_rid, sizeof(label_rid));
+    memcpy(slot + A7C2_MENU_GROUP_ROWS_OFF, &rows, sizeof(rows));
+    /* row[0]: {group_id, setting_desc = 0, non_setting_desc = template} */
+    uint64_t row_gid = A7C2_MENU_PILOT_GROUP_ID;
+    uint64_t template_ptr = g_appfw_base + A7C2_DESC_TEMPLATE_OFF;
+    memcpy(slot + A7C2_MENU_GROUP_ENTRY_OFF, &row_gid, sizeof(row_gid));
+    memcpy(slot + A7C2_MENU_GROUP_ENTRY_OFF + 16, &template_ptr,
+           sizeof(template_ptr));
+    uint32_t *group_count = (uint32_t *)(g_menu_table +
+        A7C2_MENU_CAT_BASE_OFF + A7C2_MENU_CAT_COUNT_OFF);
+    *group_count = 2u;
+#endif
+
+#ifdef PILOT_A7C2_LAYOUT_RID_BIND
+    /* Himpq's "correction" step: bind Pilot RIDs to four layout items.
+     * OFF by default -- there is no evidence that items 6..9 of the 0x2CB
+     * presenter are free text slots, and rewriting a native widget's RID
+     * without supplying text makes that row render an unresolved resource.
+     * When enabled, every rewritten RID is paired with override text so the
+     * setString(uint) hook can consume it. */
+    for (uint32_t i = 0; i < 4u; ++i) {
+        uint32_t rid = A7C2_PILOT_RID_ROW_BASE + i;
+        memcpy(g_layout_a + (size_t)(6u + i) * A7C2_LAYOUT_ITEM_SIZE +
+               A7C2_LAYOUT_RID_OFF, &rid, sizeof(rid));
+        memcpy(g_layout_b + (size_t)(6u + i) * A7C2_LAYOUT_ITEM_SIZE +
+               A7C2_LAYOUT_RID_OFF, &rid, sizeof(rid));
+
+        g_rid_overrides[i].rid = rid;
+        g_rid_overrides[i].used = 1;
+        const char *label = (i < g_mod_count && g_mod_names[i][0])
+                          ? g_mod_names[i] : "Pilot";
+        size_t len = strlen(label);
+        if (len >= sizeof(g_rid_overrides[i].text))
+            len = sizeof(g_rid_overrides[i].text) - 1u;
+        memcpy(g_rid_overrides[i].text, label, len);
+        g_rid_overrides[i].text[len] = '\0';
+    }
+    g_phase_mask |= 1u << 2;
+    ui_log(LOG_PREFIX "clone: 4 layout RIDs bound with override text");
+#endif
+
+    g_phase_mask |= 1u << 1;
+    ui_log(LOG_PREFIX "clone: menu/page/layout/name tables copied");
+    return 1;
+}
+
+/* ------------------------------------------------------------------ */
+/* Phase 3: publish clones by repointing the GOT slots                 */
+/* ------------------------------------------------------------------ */
+
+static int phase_publish(void)
+{
+#ifdef PILOT_A7C2_TABLE_CORRECTION
+    /* Only GOT-reachable tables are published.  The menu table has five
+     * hardcoded adrp/add readers (0x1B5A278 / 0x1B5ACC8 / 0x1B5B054 /
+     * 0x1B5B15C / 0x1B5FC38) and just one GOT reader; publishing a clone by
+     * GOT alone leaves two inconsistent copies, which the pre-2026-12 qemu
+     * run showed crashing in sub_1B765B0. */
+    struct { const char *name; uintptr_t slot; uintptr_t value; } pub[] = {
+        { "page table", A7C2_GOT_PAGE_TABLE, (uintptr_t)g_page_table },
+        { "layout A",   A7C2_GOT_LAYOUT_A,   (uintptr_t)g_layout_a },
+        { "layout B",   A7C2_GOT_LAYOUT_B,   (uintptr_t)g_layout_b },
+        { "name table", A7C2_GOT_NAME_TABLE, (uintptr_t)g_name_table },
+#ifdef PILOT_A7C2_MENU_TABLE_GOT
+        { "menu table", A7C2_GOT_MENU_TABLE, (uintptr_t)g_menu_table },
+#endif
+    };
+    for (size_t i = 0; i < sizeof(pub) / sizeof(pub[0]); ++i) {
+        uintptr_t original = 0;
+        if (read_slot(pub[i].slot, &original) != PILOT_STATUS_OK) {
+            ui_logf(LOG_PREFIX "publish: %s slot unreadable", pub[i].name);
+            rollback_publications();
+            return 0;
+        }
+        PilotStatus st = patch_slot(pub[i].slot, original, pub[i].value);
+        if (st != PILOT_STATUS_OK) {
+            ui_logf(LOG_PREFIX "publish: %s failed st=%d", pub[i].name, st);
+            rollback_publications();
+            return 0;
+        }
+        publish(pub[i].slot, original, pub[i].value);
+    }
+    /* Only LAYOUT_BIND is proven here.  DETAIL_PAGE / MODULE_LIST used to be
+     * set in this branch too, but publishing cloned layout tables does not
+     * make a page visible: there is no Pilot menu entry (menu table not
+     * published) and no presenter/factory hook.  Advertising those bits was
+     * a lie against our own capability contract (2026-12-01 camera log). */
+    g_installed_caps |= PILOT_UI_CAP_LAYOUT_BIND;
+#ifdef PILOT_A7C2_MENU_TABLE_GOT
+    g_installed_caps |= PILOT_UI_CAP_MENU_ENTRY;
+    ui_log(LOG_PREFIX "publish: WARNING menu-table GOT published with 5 "
+           "hardcoded readers still on the stock table");
+#else
+    ui_log(LOG_PREFIX "publish: menu table NOT published (5 hardcoded "
+           "readers; use the runtime-cache route instead)");
+#endif
+    ui_log(LOG_PREFIX "publish: GOT-reachable cloned tables installed");
+#else
+    ui_log(LOG_PREFIX "publish: table correction disabled (preflight only)");
+#endif
+    g_phase_mask |= 1u << 3;
+    return 1;
+}
+
+/* ------------------------------------------------------------------ */
+/* Phase 4: TextSprite::setString(uint32_t) GOT hook                  */
+/* ------------------------------------------------------------------ */
+
+static const char *rid_override_lookup(uint32_t rid)
+{
+    for (size_t i = 0; i < A7C2_PILOT_RID_COUNT; ++i) {
+        if (g_rid_overrides[i].used && g_rid_overrides[i].rid == rid)
+            return g_rid_overrides[i].text;
+    }
+    return NULL;
+}
+
+static void pilot_set_string_rid_hook(void *sprite, uint32_t rid)
+{
+    const char *text = rid_override_lookup(rid);
+    if (text && g_orig_set_cstr) {
+        g_orig_set_cstr(sprite, text);
+        return;
+    }
+    if (g_orig_set_rid)
+        g_orig_set_rid(sprite, rid);
+}
+
+static int phase_hook_text(void)
+{
+    union { void *object; set_rid_fn fn; } rid;
+    union { void *object; set_cstr_fn fn; } cstr;
+    rid.object = dlsym(RTLD_DEFAULT, "_ZN2ux6gfxeng10TextSprite9setStringEj");
+    cstr.object = dlsym(RTLD_DEFAULT, "_ZN2ux6gfxeng10TextSprite9setStringEPKc");
+    if (!rid.object || !cstr.object) {
+        ui_log(LOG_PREFIX "text: TextSprite symbols not found");
+        return 0;
+    }
+    g_orig_set_rid = rid.fn;
+    g_orig_set_cstr = cstr.fn;
+
+    uintptr_t original = 0;
+    if (read_slot(A7C2_GOT_SET_STRING_RID, &original) != PILOT_STATUS_OK ||
+        !original) {
+        ui_log(LOG_PREFIX "text: setString GOT unresolved");
+        return 0;
+    }
+    PilotStatus st = patch_slot(A7C2_GOT_SET_STRING_RID, original,
+                                (uintptr_t)pilot_set_string_rid_hook);
+    if (st != PILOT_STATUS_OK) {
+        ui_logf(LOG_PREFIX "text: GOT patch failed st=%d", st);
+        return 0;
+    }
+    publish(A7C2_GOT_SET_STRING_RID, original,
+            (uintptr_t)pilot_set_string_rid_hook);
+    g_installed_caps |= PILOT_UI_CAP_RID_OVERRIDE;
+    g_phase_mask |= 1u << 4;
+    ui_log(LOG_PREFIX "text: setString(uint) GOT hook installed");
+    return 1;
+}
+
+/* ------------------------------------------------------------------ */
+/* Phase 5: event hooks (opt-in; signatures not yet pinned)            */
+/* ------------------------------------------------------------------ */
+
+#ifdef PILOT_A7C2_EVENT_HOOKS
+typedef uint32_t (*member_dispatch_fn)(void *ctrl, void *event);
+static member_dispatch_fn g_orig_member_dispatch;
+
+static uint32_t pilot_member_dispatch_hook(void *ctrl, void *event)
+{
+    return g_orig_member_dispatch ? g_orig_member_dispatch(ctrl, event) : 0u;
+}
+
+static int phase_hook_events(void)
+{
+    uintptr_t original = 0;
+    if (read_slot(A7C2_GOT_MEMBER_DISPATCH, &original) != PILOT_STATUS_OK ||
+        !original)
+        return 0;
+    g_orig_member_dispatch = (member_dispatch_fn)original;
+    PilotStatus st = patch_slot(A7C2_GOT_MEMBER_DISPATCH, original,
+                                (uintptr_t)pilot_member_dispatch_hook);
+    if (st != PILOT_STATUS_OK)
+        return 0;
+    publish(A7C2_GOT_MEMBER_DISPATCH, original,
+            (uintptr_t)pilot_member_dispatch_hook);
+    g_installed_caps |= PILOT_UI_CAP_NAVIGATION;
+    g_phase_mask |= 1u << 5;
+    return 1;
+}
+#else
+static int phase_hook_events(void)
+{
+    ui_log(LOG_PREFIX "events: hooks disabled (ABI pending)");
+    return 1;
+}
+#endif
+
+/* ------------------------------------------------------------------ */
+/* Phase 6: runtime cache (a7c2-re validated "direct entry" route)     */
+/* ------------------------------------------------------------------ */
+
+#ifdef PILOT_A7C2_RUNTIME_CACHE
 typedef void (*open_screen_fn)(void *, void *, void *, void *, char, char);
-
 static open_screen_fn g_orig_open_screen;
 
-static void pilot_native_trace(const char *kind, const char *text)
-{
-    log_msg("native %s%s", kind ? kind : "", text ? text : "");
-}
-
+/* The runtime backend needs to know which screen is active and which thread
+ * owns the UI.  Chain through whatever is already installed (pilot_canvas
+ * also hooks this vtable slot) instead of demanding the stock function. */
 static void pilot_open_screen_hook(void *self, void *target, void *from,
                                    void *restore, char a5, char a6)
 {
     if (target) {
-        uint32_t screen_id = 0;
-        memcpy(&screen_id, target, sizeof(screen_id));
-        a7c2_menu_screen(screen_id, (unsigned long)(uintptr_t)self,
+        uint32_t sid = 0;
+        memcpy(&sid, target, sizeof(sid));
+        a7c2_menu_screen(sid, (unsigned long)(uintptr_t)self,
                          (unsigned long)syscall(SYS_gettid));
     }
     if (g_orig_open_screen)
         g_orig_open_screen(self, target, from, restore, a5, a6);
 }
 
-static int __attribute__((unused)) install_native_menu(void)
+static int install_open_screen_hook(void)
 {
-    uintptr_t slot = 0;
-    uintptr_t hook = (uintptr_t)&pilot_open_screen_hook;
-    int rc;
-
-    pilot_native_menu_refresh_modules();
-    pilot_native_menu_set_value((uint32_t)g_mod_count);
-    pilot_native_model_set_trace(pilot_native_trace);
-    a7c2_menu_set_open_screen_hook((unsigned long)(uintptr_t)&pilot_open_screen_hook);
-
-    rc = a7c2_menu_install((unsigned long)g_appfw_base, pilot_native_trace);
-    if (rc != 0) {
-        log_msg("native menu install failed: %d (firmware mismatch or unsupported)", rc);
-        return -1;
-    }
-    log_msg("native menu installed: item 0x601, group 7 page 12");
-
-    if (read_mem(A7C2_OPEN_SCREEN_SLOT, &slot, sizeof(slot)) != 0 || !slot ||
-        slot == (uintptr_t)&pilot_open_screen_hook) {
-        log_msg("open_screen slot unreadable (%p), screen tracking unavailable",
-                (void *)slot);
+    uintptr_t original = 0;
+    if (read_slot(A7C2_GOT_OPEN_SCREEN, &original) != PILOT_STATUS_OK ||
+        !original || original == (uintptr_t)pilot_open_screen_hook)
+        return 0;
+    g_orig_open_screen = (open_screen_fn)original;
+    PilotStatus st = patch_slot(A7C2_GOT_OPEN_SCREEN, original,
+                                (uintptr_t)pilot_open_screen_hook);
+    if (st != PILOT_STATUS_OK) {
+        g_orig_open_screen = NULL;
         return 0;
     }
-    /* pilot_canvas can hook this vtable entry first.  Chain through whatever
-     * is installed instead of demanding the stock implementation. */
-    if (slot != g_appfw_base + A7C2_OPEN_SCREEN_IMPL)
-        log_msg("open_screen already chained via %p", (void *)slot);
-    g_orig_open_screen = (open_screen_fn)slot;
-    if (patch_mem(A7C2_OPEN_SCREEN_SLOT, &hook, sizeof(hook)) != 0) {
-        log_msg("open_screen hook failed");
+    publish(A7C2_GOT_OPEN_SCREEN, original,
+            (uintptr_t)pilot_open_screen_hook);
+    return 1;
+}
+#endif
+
+static int phase_runtime_cache(void)
+{
+#ifdef PILOT_A7C2_RUNTIME_CACHE
+    (void)pilot_runtime_cache_set_modules(g_mod_names, g_mod_count);
+    if (!install_open_screen_hook()) {
+        ui_log(LOG_PREFIX "runtime-cache: open_screen chain failed");
+        return 0;
+    }
+    a7c2_menu_set_open_screen_hook(
+        (unsigned long)(uintptr_t)pilot_open_screen_hook);
+    int rc = pilot_runtime_cache_install(g_appfw_base, ui_log);
+    if (rc != 0) {
+        ui_logf(LOG_PREFIX "runtime-cache: install failed rc=%d "
+                "(no Pilot entry)", rc);
+        rollback_publications();
         g_orig_open_screen = NULL;
-        return -1;
+        return 0;
     }
-    log_msg("open_screen hook installed");
-    return 0;
-}
-
-/* Accessors used by the native semantic model. */
-size_t pilot_a7c2_module_count(void) { return g_mod_count; }
-const char *pilot_a7c2_module_name(size_t index)
-{
-    return index < g_mod_count ? g_mod_names[index] : NULL;
-}
-int pilot_a7c2_module_disabled(size_t index)
-{
-    return index < g_mod_count && (g_all_disabled || g_mod_disabled[index]);
-}
-
-int pilot_a7c2_module_set_disabled(size_t index, int disabled)
-{
-    char path[128];
-
-    if (index >= g_mod_count)
-        return -1;
-    if (g_all_disabled)
-        return -2; /* global disable marker wins; do not fake a per-module change */
-    snprintf(path, sizeof path, "%c:/pilot/modules/%.*s/disable",
-             pilot_drive_letter(),
-             (int)(sizeof(g_mod_names[0]) - 1u), g_mod_names[index]);
-    if (disabled) {
-        if (!pilot_path_exists(path) && !pilot_write_marker(path))
-            return -3;
-    } else if (pilot_path_exists(path) && !pilot_remove_marker(path)) {
-        return -4;
-    }
-    g_mod_disabled[index] = (unsigned char)(disabled != 0);
-    log_msg("module %s: %s", g_mod_names[index],
-            disabled ? "disabled" : "enabled");
-    return 0;
-}
-
-/* Static text for the Pilot rows.  Real values are refreshed later, once
- * the menu screen tells us which row it is painting. */
-static void __attribute__((unused)) seed_texts(void)
-{
-    size_t i;
-
-    rid_text_set(PILOT_RID_MENU_LABEL, "Pilot");
-    if (g_mod_count == 0u) {
-        rid_text_set(PILOT_RID_LIST_ITEM_BASE + 0u, "Pilot Canvas");
-        rid_text_set(PILOT_RID_LIST_ITEM_BASE + 1u, k_themes[0]);
-        rid_text_set(PILOT_RID_LIST_ITEM_BASE + 2u, "Overlay: on");
-        rid_text_set(PILOT_RID_LIST_ITEM_BASE + 3u, "Version: 0.1.0-a7c2");
-        return;
-    }
-    /*
-     * Functional parity with the A6700 page: the row carries the state as
-     * well as the name, because the A7C II has no detail screen to put it
-     * on.  The "[on]"/"[off]" suffix mirrors the disable marker files.
-     */
-    for (i = 0; i < g_mod_count; ++i) {
-        char text[sizeof(g_mod_names[0]) + 8u];
-
-        snprintf(text, sizeof(text), "%.*s [%s]",
-                 (int)(sizeof(g_mod_names[0]) - 1u), g_mod_names[i],
-                 (g_all_disabled || g_mod_disabled[i]) ? "off" : "on");
-        rid_text_set(PILOT_RID_LIST_ITEM_BASE + (uint32_t)i, text);
-    }
-}
-
-/* ------------------------------------------------------------------ */
-/* Worker                                                             */
-/* ------------------------------------------------------------------ */
-
-static void *worker(void *arg)
-{
-    (void)arg;
-    log_msg("worker start");
-
-    g_appfw_base = 0;
-    if (!dl_iterate_phdr(appfw_base_cb, &g_appfw_base) || !g_appfw_base) {
-        log_msg("appFw.so not found");
-        return NULL;
-    }
-    log_msg("pilot menu_ui a7c2 %s %s", __DATE__, __TIME__);
-    log_msg("appFw base = %p", (void *)g_appfw_base);
-
-    load_modules();
-    log_msg("manifest: %u module(s)", (unsigned)g_mod_count);
-    /*
-     * Two menu routes exist.  The native runtime route is the supported one:
-     * it appends item 0x601 to the running primary-menu cache, so the row is
-     * resolved by the firmware's own catalog and gets custom text through the
-     * setString hook.  The static-table route is kept only as an experiment.
-     */
-#ifndef PILOT_A7C2_NO_NATIVE_MENU
-    (void)install_native_menu();
+    g_installed_caps |= PILOT_UI_CAP_MENU_ENTRY | PILOT_UI_CAP_MODULE_LIST;
+    g_phase_mask |= 1u << 6;
+    ui_log(LOG_PREFIX "runtime-cache: item 0x601 installed, Pilot entry available");
 #else
-    log_msg("native menu entry disabled at build time");
+    ui_log(LOG_PREFIX "runtime-cache: not enabled (use -DPILOT_A7C2_RUNTIME_CACHE)");
 #endif
-#ifdef PILOT_A7C2_ENABLE_MENU_INJECT
-    if (install_menu_group() != 0)
-        log_msg("menu group NOT installed");
-    (void)install_menu_item_hook();
-#endif
-    seed_texts();
-    if (install_set_string_hook() != 0)
-        log_msg("setString hook NOT installed");
-#ifndef PILOT_A7C2_NO_INLINE_HOOK
-    if (install_view_string_hook() != 0)
-        log_msg("view_string hook NOT installed");
-#else
-    log_msg("view_string hook disabled at build time");
-#endif
-#ifdef PILOT_A7C2_VMENU_BRIDGE
-    /* Validation build: in addition to the preserved Pilot entry, take over a
-     * native setting page (opengate style) so the firmware renders our labels
-     * natively.  Installed after setString hook so our vmenu text hook chains
-     * behind the Pilot one; the two RID ranges do not overlap. */
-    {
-        extern int pilot_vmenu_install(unsigned long base);
-        extern uint32_t pilot_vmenu_label_rid(unsigned int i);
-        extern const char *pilot_vmenu_label_text(unsigned int i);
-        extern unsigned int pilot_vmenu_label_count(void);
-        int brc = pilot_vmenu_install((unsigned long)g_appfw_base);
-        log_msg("vmenu bridge install rc=%d", brc);
-        if (brc == 0) {
-            for (unsigned int i = 0; i < pilot_vmenu_label_count(); ++i)
-                rid_text_set(pilot_vmenu_label_rid(i), pilot_vmenu_label_text(i));
-            log_msg("vmenu labels registered via rid_text");
-        }
-    }
-#endif
-
-    register_options();
-    log_msg("init complete");
-
-    for (;;)
-        sleep(1);
+    return 1;
 }
 
 /* ------------------------------------------------------------------ */
-/* API exported to other modules                                      */
-/* ------------------------------------------------------------------ */
-/*
- * A6700 exports the whole pilot_ui_* surface; other modules resolve it at
- * run time through dlsym(RTLD_DEFAULT).  The A7C II backend keeps the two
- * that still mean something here:
- *
- *   pilot_ui_set_rid_override_v1 -- text for a RID, honoured by the
- *       view_string hook, so it takes effect on the next repaint.
- *   pilot_ui_register_options_v1 -- collect the option table; the A7C II
- *       backend cannot render a detail page yet, so entries are recorded
- *       and logged instead of shown.
- *
- * Busy-dialog and live-view-text entry points are not exported: without a
- * window system hook they would have to lie about success.
- */
-
-#define A7C2_OPT_MODULES_MAX 8u
-
-struct a7c2_opt_reg {
-    char module_name[40];
-    PilotUiOption *options;
-    size_t count;
-};
-
-static struct a7c2_opt_reg g_opt_registry[A7C2_OPT_MODULES_MAX];
-static size_t g_opt_reg_count;
-
-__attribute__((visibility("default"))) PilotStatus
-pilot_ui_set_rid_override_v1(uint32_t rid, const char *text)
-{
-    if (!text)
-        return PILOT_STATUS_INVALID_ARGUMENT;
-    if (rid < PILOT_RID_MENU_LABEL ||
-        rid > PILOT_RID_LIST_ITEM_BASE + PILOT_RID_LIST_ITEM_MAX)
-        return PILOT_STATUS_RANGE;
-
-    rid_text_set(rid, text);
-    return PILOT_STATUS_OK;
-}
-
-__attribute__((visibility("default"))) PilotStatus
-pilot_ui_register_options_v1(const char *module_name, PilotUiOption *options,
-                             size_t count)
-{
-    struct a7c2_opt_reg *slot;
-    size_t i;
-
-    if (!module_name || (!options && count))
-        return PILOT_STATUS_INVALID_ARGUMENT;
-
-    for (i = 0; i < g_opt_reg_count; ++i) {
-        if (strcmp(g_opt_registry[i].module_name, module_name) == 0) {
-            g_opt_registry[i].options = options;
-            g_opt_registry[i].count = count;
-            pilot_native_model_invalidate();
-            return PILOT_STATUS_OK;
-        }
-    }
-    if (g_opt_reg_count >= A7C2_OPT_MODULES_MAX)
-        return PILOT_STATUS_RANGE;
-
-    slot = &g_opt_registry[g_opt_reg_count];
-    memset(slot, 0, sizeof(*slot));
-    strncpy(slot->module_name, module_name, sizeof(slot->module_name) - 1u);
-    slot->options = options;
-    slot->count = count;
-    ++g_opt_reg_count;
-    pilot_native_model_invalidate();
-
-    log_msg("options registered: %s (%u entries)", module_name,
-            (unsigned)count);
-    return PILOT_STATUS_OK;
-}
-
-size_t pilot_a7c2_option_registry_count(void) { return g_opt_reg_count; }
-
-const char *pilot_a7c2_option_registry_module(size_t index)
-{
-    return index < g_opt_reg_count ? g_opt_registry[index].module_name : NULL;
-}
-
-PilotUiOption *pilot_a7c2_option_registry_options(size_t index)
-{
-    return index < g_opt_reg_count ? g_opt_registry[index].options : NULL;
-}
-
-size_t pilot_a7c2_option_registry_option_count(size_t index)
-{
-    return index < g_opt_reg_count ? g_opt_registry[index].count : 0;
-}
-
-/* ------------------------------------------------------------------ */
-/* Module entry                                                       */
+/* Install orchestration                                              */
 /* ------------------------------------------------------------------ */
 
-__attribute__((visibility("default"))) PilotStatus
-pilot_module_init(const PilotApi *api)
+static PilotStatus install_menu_ui(void)
 {
-    pthread_t tid;
-
-    if (!api || api->abi_version != PILOT_ABI_VERSION ||
-        api->struct_size < sizeof(PilotApi))
-        return PILOT_STATUS_INVALID_ARGUMENT;
-
-    if (!api->memory_read || !api->memory_patch)
+    if (!g_api || !g_api->memory_read || !g_api->memory_patch)
         return PILOT_STATUS_UNSUPPORTED;
+    /* A pre-resolved base (host tests / framework injection) is accepted. */
+    if (!g_appfw_base &&
+        (!dl_iterate_phdr(find_appfw_cb, &g_appfw_base) || !g_appfw_base)) {
+        ui_log(LOG_PREFIX "appFw.so not found");
+        return PILOT_STATUS_NOT_FOUND;
+    }
+    ui_logf(LOG_PREFIX "appFw base %p", (void *)g_appfw_base);
 
-    g_api = api;
+    if (!phase_preflight()) {
+        ui_log(LOG_PREFIX "install aborted: zero writes performed");
+        return PILOT_STATUS_CONFLICT;
+    }
 
-    if (pthread_create(&tid, NULL, worker, NULL) != 0)
-        return PILOT_STATUS_SYSTEM;
+    load_manifest();
 
-    pthread_detach(tid);
+    /* Himpq registers its own options before publishing, so the declarative
+     * root page is complete when the first presenter is constructed. */
+    g_root_page.component_count = g_mod_count;
+    for (size_t i = 0; i < g_mod_count; ++i) {
+        g_root_components[i].kind = PILOT_UI_COMP_TEXT;
+        g_root_components[i].label = g_mod_names[i];
+        g_root_components[i].value = NULL;
+        g_root_components[i].target_page = NULL;
+        g_root_components[i].x = 0;
+        g_root_components[i].y = 0;
+        g_root_components[i].w = 0;
+        g_root_components[i].h = 0;
+    }
+
+    if (!phase_clone_tables()) {
+        rollback_publications();
+        return PILOT_STATUS_IO;
+    }
+#ifdef PILOT_A7C2_RUNTIME_CACHE
+    /* a7c2_menu_install() requires 0x5BC1FE8 to still hold the PLT stub
+     * (base+0x165CFD0) or libObj's implementation.  Leave it untouched. */
+    ui_log(LOG_PREFIX "text: slot reserved for the runtime-cache backend");
+#else
+    if (!phase_hook_text())
+        ui_log(LOG_PREFIX "text hook skipped; RID override unavailable");
+#endif
+    (void)phase_hook_events();
+    (void)phase_runtime_cache();
+    if (!phase_publish()) {
+        rollback_publications();
+        return PILOT_STATUS_IO;
+    }
+
+    /* Pure-software services need no firmware hook. */
+    g_installed_caps |= PILOT_UI_CAP_OPTIONS | PILOT_UI_CAP_MODULE_DESC |
+                        PILOT_UI_CAP_LANGUAGE;
+    ui_logf(LOG_PREFIX "ready caps=0x%08x phases=0x%02x",
+            g_installed_caps, g_phase_mask);
     return PILOT_STATUS_OK;
 }
+
+/* ------------------------------------------------------------------ */
+/* Dependency services (dlsym-resolved by other modules)               */
+/* ------------------------------------------------------------------ */
+
+__attribute__((visibility("default")))
+PilotStatus pilot_ui_register_options_v1(const char *module_name,
+                                         PilotUiOption *options,
+                                         size_t option_count)
+{
+    if (!module_name || !module_name[0] || (!options && option_count))
+        return PILOT_STATUS_INVALID_ARGUMENT;
+    pthread_mutex_lock(&g_lock);
+    PilotStatus st = PILOT_STATUS_OK;
+    size_t slot = g_opt_registry_count;
+    for (size_t i = 0; i < g_opt_registry_count; ++i) {
+        if (strcmp(g_opt_registry[i].module, module_name) == 0) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot >= A7C2_PILOT_MODULES_MAX) {
+        st = PILOT_STATUS_RANGE;
+    } else {
+        (void)snprintf(g_opt_registry[slot].module,
+                       sizeof(g_opt_registry[slot].module), "%s", module_name);
+        g_opt_registry[slot].options = options;
+        g_opt_registry[slot].count = option_count;
+        if (slot == g_opt_registry_count)
+            ++g_opt_registry_count;
+    }
+    pthread_mutex_unlock(&g_lock);
+    if (st == PILOT_STATUS_OK)
+        ui_logf(LOG_PREFIX "options registered: %s (%zu)", module_name,
+                option_count);
+    return st;
+}
+
+__attribute__((visibility("default")))
+PilotStatus pilot_ui_set_rid_override_v1(uint32_t rid, const char *text)
+{
+    if (!rid)
+        return PILOT_STATUS_INVALID_ARGUMENT;
+    pthread_mutex_lock(&g_lock);
+    PilotStatus st = PILOT_STATUS_OK;
+    RidOverride *free_slot = NULL;
+    RidOverride *hit = NULL;
+    for (size_t i = 0; i < A7C2_PILOT_RID_COUNT; ++i) {
+        if (g_rid_overrides[i].used && g_rid_overrides[i].rid == rid) {
+            hit = &g_rid_overrides[i];
+            break;
+        }
+        if (!g_rid_overrides[i].used && !free_slot)
+            free_slot = &g_rid_overrides[i];
+    }
+    if (!text || !text[0]) {
+        if (hit)
+            hit->used = 0;
+    } else if (hit || free_slot) {
+        RidOverride *dst = hit ? hit : free_slot;
+        dst->rid = rid;
+        dst->used = 1;
+        (void)snprintf(dst->text, sizeof(dst->text), "%s", text);
+    } else {
+        st = PILOT_STATUS_RANGE;
+    }
+    pthread_mutex_unlock(&g_lock);
+    if (!(g_installed_caps & PILOT_UI_CAP_RID_OVERRIDE))
+        return PILOT_STATUS_DISABLED;
+    return st;
+}
+
+__attribute__((visibility("default")))
+int pilot_ui_get_language_v1(void)
+{
+    return g_menu_lang;
+}
+
+__attribute__((visibility("default")))
+PilotStatus pilot_ui_set_module_desc_v1(const char *module_name,
+                                        const char *desc)
+{
+    if (!module_name || !module_name[0])
+        return PILOT_STATUS_INVALID_ARGUMENT;
+    pthread_mutex_lock(&g_lock);
+    PilotStatus st = PILOT_STATUS_OK;
+    ModDescReg *hit = NULL, *free_slot = NULL;
+    for (size_t i = 0; i < A7C2_PILOT_MODULES_MAX; ++i) {
+        if (g_desc_registry[i].used &&
+            strcmp(g_desc_registry[i].module, module_name) == 0) {
+            hit = &g_desc_registry[i];
+            break;
+        }
+        if (!g_desc_registry[i].used && !free_slot)
+            free_slot = &g_desc_registry[i];
+    }
+    if (!desc || !desc[0]) {
+        if (hit)
+            hit->used = 0;
+    } else if (hit || free_slot) {
+        ModDescReg *dst = hit ? hit : free_slot;
+        (void)snprintf(dst->module, sizeof(dst->module), "%s", module_name);
+        (void)snprintf(dst->desc, sizeof(dst->desc), "%s", desc);
+        dst->used = 1;
+        if (dst == free_slot)
+            ++g_desc_registry_count;
+    } else {
+        st = PILOT_STATUS_RANGE;
+    }
+    pthread_mutex_unlock(&g_lock);
+    return st;
+}
+
+/* The following four services need a Live View widget or the 0x260 native
+ * busy dialog.  A7C II equivalents are not verified; export them but fail
+ * honestly instead of pretending. */
+__attribute__((visibility("default")))
+PilotStatus pilot_ui_text_show_v1(const char *text, uint32_t duration_ms)
+{
+    (void)text;
+    (void)duration_ms;
+    return PILOT_STATUS_DISABLED;
+}
+
+__attribute__((visibility("default")))
+PilotStatus pilot_ui_text_clear_v1(void)
+{
+    return PILOT_STATUS_DISABLED;
+}
+
+__attribute__((visibility("default")))
+PilotStatus pilot_ui_show_busy_v1(const char *text)
+{
+    (void)text;
+    return PILOT_STATUS_DISABLED;
+}
+
+__attribute__((visibility("default")))
+PilotStatus pilot_ui_hide_busy_v1(void)
+{
+    return PILOT_STATUS_DISABLED;
+}
+
+__attribute__((visibility("default")))
+void pilot_ui_lv_force_refresh_v1(int is_evf)
+{
+    (void)is_evf;
+}
+
+/* Debug helper exported by the A6700 backend; kept for symbol parity. */
+__attribute__((visibility("default")))
+void pilot_lv_show_toast(const char *msg, uint32_t duration_ms)
+{
+    (void)msg;
+    (void)duration_ms;
+}
+
+__attribute__((visibility("default")))
+PilotStatus pilot_module_init(const PilotApi *api)
+{
+    if (!api || api->abi_version < PILOT_ABI_VERSION ||
+        api->struct_size < sizeof(PilotApi) || !api->version_string)
+        return PILOT_STATUS_INVALID_ARGUMENT;
+    pthread_mutex_lock(&g_lock);
+    if (g_installed) {
+        pthread_mutex_unlock(&g_lock);
+        return PILOT_STATUS_OK;
+    }
+    g_api = api;
+    PilotStatus st = install_menu_ui();
+    if (st == PILOT_STATUS_OK)
+        g_installed = 1;
+    pthread_mutex_unlock(&g_lock);
+    return st;
+}
+
+/* Provider-side capability query: see the macro definitions at file top. */
+#include "pilot_ui_capabilities_provider.inc"

@@ -3,8 +3,21 @@ set -euo pipefail
 
 # Build Pilot's menu_ui module.
 #
-#   PILOT_MODEL=a6700  -> pilot_menu_ui.c      (A6700 2.00, layout-array backend)
-#   PILOT_MODEL=a7c2   -> pilot_menu_ui_a7c2.c (A7C II 2.01, menu-table + setString backend)
+#   PILOT_MODEL=a6700  -> pilot_menu_ui.c      (A6700 2.00, Himpq re-based)
+#   PILOT_MODEL=a7c2   -> pilot_menu_ui_a7c2.c (A7C II 2.01, Himpq-style
+#                         GOT interception + table correction re-port)
+#
+# A7C II legacy backend (pre-2026-12, inline hooks + private menu_api tree):
+#   PILOT_MODEL=a7c2 PILOT_A7C2_BACKEND=legacy
+#       -> pilot_menu_ui_a7c2_legacy.c + a7c2_native/*.c
+#
+# Optional A7C II correction phases (each off by default until qemu-validated):
+#   PILOT_EXTRA_CFLAGS="-DPILOT_A7C2_TABLE_CORRECTION -DPILOT_A7C2_EVENT_HOOKS"
+# PILOT_A7C2_LAYOUT_RID_BIND additionally rewrites four layout item RIDs and
+# seeds matching override text (controlled experiment only, default off).
+# PILOT_A7C2_MENU_TABLE_GOT additionally republishes the cloned menu table.
+# That route is KNOWN INSUFFICIENT (five hardcoded readers remain on the stock
+# table) and must never be used for a camera build.
 #
 # Both variants need a camera sysroot: the host glibc is far newer than the
 # camera's glibc 2.25, and the camera fpmath/stdio symbols would otherwise
@@ -27,8 +40,12 @@ case "$MODEL" in
         DEFAULT_SYSROOT="${PILOT_A6700_SYSROOT:-/home/cameraemu/.cache/a6700-kernel-20230712/a6700-original-boot/pilot-merged-root-test}"
         ;;
     a7c2)
-        SOURCE="pilot_menu_ui_a7c2.c"
         MODEL_FLAGS="-DPILOT_MODEL_A7C2"
+        if [ "${PILOT_A7C2_BACKEND:-reported}" = "legacy" ]; then
+            SOURCE="pilot_menu_ui_a7c2_legacy.c"
+        else
+            SOURCE="pilot_menu_ui_a7c2.c"
+        fi
         DEFAULT_SYSROOT="/opt/a7c2-sysroot"
         ;;
     *)
@@ -38,7 +55,7 @@ case "$MODEL" in
 esac
 
 # Optional extra compile-time switches, e.g. for a diagnostic build:
-#   PILOT_EXTRA_CFLAGS=-DPILOT_A7C2_NO_MENU_INJECT bash build.sh out.so
+#   PILOT_EXTRA_CFLAGS=-DPILOT_A7C2_TABLE_CORRECTION bash build.sh out.so
 EXTRA_FLAGS="${PILOT_EXTRA_CFLAGS:-}"
 
 # --- sysroot discovery ------------------------------------------------------
@@ -105,7 +122,30 @@ mkdir -p "$(dirname "$OUT")"
     -c "$MODULE_DIR/$SOURCE" -o "$TMP/menu_ui.o"
 
 OBJECTS=("$TMP/menu_ui.o")
-if [ "$MODEL" = "a7c2" ]; then
+
+# RUNTIME_CACHE entry build: link the a7c2-re validated direct-entry backend.
+# This is what actually makes a Pilot row appear in the native menu.
+if [[ "$EXTRA_FLAGS" == *PILOT_A7C2_RUNTIME_CACHE* ]]; then
+    echo "backend:  a7c2 runtime-cache direct entry (item 0x601)"
+    for extra_src in runtime_cache_bridge.c \
+                     a7c2_native/menu_api.c \
+                     a7c2_native/pilot_native_model.c \
+                     a7c2_native/a7c2_201_menu.c; do
+        obj="$TMP/$(basename "${extra_src%.c}").o"
+        # shellcheck disable=SC2086
+        "$CC" -std=c11 -O2 -march=armv8-a -mno-outline-atomics \
+            -fno-stack-protector -fPIC -fvisibility=hidden -Wall -Wextra -Werror \
+            $MODEL_FLAGS $EXTRA_FLAGS "${INC_FLAGS[@]}" \
+            -I "$ROOT/patch" -I "$MODULE_DIR" -I "$MODULE_DIR/a7c2_native" \
+            -c "$MODULE_DIR/$extra_src" -o "$obj"
+        OBJECTS+=("$obj")
+    done
+fi
+
+# The legacy backend is the only other one that needs the private menu_api
+# runtime.  The re-ported backend is self-contained: no inline hooks, no
+# semantic tree.
+if [ "$MODEL" = "a7c2" ] && [ "${PILOT_A7C2_BACKEND:-reported}" = "legacy" ]; then
     for native_src in menu_api.c pilot_native_model.c a7c2_201_menu.c video_menu_bridge.c; do
         obj="$TMP/${native_src%.c}.o"
         # shellcheck disable=SC2086

@@ -1,31 +1,32 @@
 {
   "title": "Pilot Menu UI",
-  "description": "Pilot 主菜单界面模块，提供模块管理、版本信息和设置界面",
-  "version": "1.1.0",
+  "description": "Pilot 主菜单界面模块，给其他模块提供 dlsym 解析的 UI 依赖服务",
+  "version": "2.0.0",
   "target_model": "a6700, a7c2",
   "targets": [
-    "Sony ILCE-6700 2.00 (a6700, verified on hardware)",
-    "Sony ILCE-7CM2 / A7C II 2.01 (a7c2, offline port)"
+    "Sony ILCE-6700 2.00 (a6700, hardware verified upstream by Himpq)",
+    "Sony ILCE-7CM2 / A7C II 2.01 (a7c2, re-ported 2026-12-01, offline verified)"
   ],
   "status": "experimental",
   "notes": [
-    "The a6700 backend (pilot_menu_ui.c) is the original, hardware verified code.",
-    "The a7c2 backend (pilot_menu_ui_a7c2.c) is a separate implementation that injects the menu group and hooks view_string::draw.",
-    "Both backends are selected by build.sh from PILOT_MODEL and each carries its own model marker."
+    "The a6700 backend (pilot_menu_ui.c) is re-based on Himpq-Pilot upstream source with full dependency parity.",
+    "The a7c2 backend (pilot_menu_ui_a7c2.c) follows the same interception/correction architecture: preflight, clone, correct, publish, hook, capability services.",
+    "The pre-2026-12 backend (inline hooks + private menu_api tree) remains available via PILOT_A7C2_BACKEND=legacy.",
+    "Capabilities are computed at runtime from the interception phases that actually installed. Query with pilot_ui_capabilities() before using a service.",
+    "The default a7c2 build performs ZERO firmware writes; table correction is an explicit opt-in pending qemu validation."
   ],
   "a7c2_limitations": [
-    "Detail page body text is not customised yet (no layout array on A7C II).",
-    "Confirm/back/left/right buttons are not intercepted yet.",
-    "Live view text slots are not wired yet."
+    "The menu table is NOT published via GOT alone: five hardcoded readers remain on the stock table (A7C2_PROGRESS.md section 5). Use the runtime-cache route for the Pilot entry.",
+    "Table correction / event hooks / runtime cache are opt-in and not qemu validated.",
+    "Live View text and the 0x260 busy dialog have no verified A7C II equivalent; their services return PILOT_STATUS_DISABLED."
   ],
   "features": [
-    "Pilot entry in the camera custom settings menu",
     "Module list read from /pilot/modules.txt",
-    "Module enable/disable toggle",
-    "Per-module options (bool/enum/action)",
-    "Live view text overlay API",
-    "Busy dialog API",
-    "RID override API"
+    "Declarative option pages registered by other modules (bool/enum/action/submenu)",
+    "Text RID override service (backed by TextSprite::setString GOT hook where available)",
+    "Language query, runtime module description",
+    "Runtime capability discovery (pilot_ui_capabilities / pilot_ui_model)",
+    "Verified offset manifest replay (verify_a7c2_offsets.py, 76 checks)"
   ],
   "dependencies": [
     "libpthread.so.0",
@@ -36,7 +37,17 @@
     "pilot_module_init",
     "pilot_module_model_a6700",
     "pilot_module_model_a7c2",
+    "pilot_ui_get_capabilities_v1",
+    "pilot_ui_get_model_v1",
+    "pilot_ui_get_language_v1",
     "pilot_ui_register_options_v1",
-    "pilot_ui_set_rid_override_v1"
+    "pilot_ui_set_module_desc_v1",
+    "pilot_ui_set_rid_override_v1",
+    "pilot_ui_text_show_v1",
+    "pilot_ui_text_clear_v1",
+    "pilot_ui_show_busy_v1",
+    "pilot_ui_hide_busy_v1",
+    "pilot_ui_lv_force_refresh_v1",
+    "pilot_lv_show_toast"
   ]
 }

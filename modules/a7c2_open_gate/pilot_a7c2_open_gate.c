@@ -14,7 +14,13 @@
  *
  * The kit's step 6 (lcdcycle_c2_v1, the C2 preview cycle) is NOT included:
  * it rewrites the .rela.dyn cave of appFw.so and needs two call-site hooks;
- * that is a separate piece of work (see README).
+ * that is a separate piece of work (see README).  The kit's optional
+ * De-Squeeze Display menu (dsqmenu_c2_v1, level 37) IS included, see below.
+ *
+ * CP RAM and code are written through Pilot's UIPC v4 channel
+ * (api->cp_mem->patch), which is now installed and tested on A7 C II 2.01.
+ * The old libsencore/dmm_alloc path is gone.  libmpr.so and av-cam.bin still
+ * use the AP-side channels of the PC kit.
  *
  * Everything is temporary: a cold boot (battery out for 10 seconds) reloads
  * the firmware images and the camera is stock again.  Nothing is written to
@@ -22,11 +28,12 @@
  *
  * Read `config.txt` in the module directory:
  *   { "mode": "4k" | "57k" | "off", "family": "ntsc" | "pal", "lcd": true,
- *     "settle_ms": 2000, "retries": 20, "retry_ms": 500 }
+ *     "dsq": true, "settle_ms": 2000, "retries": 20, "retry_ms": 500 }
  */
 #define _GNU_SOURCE
 #include "pilot_mod_util.h"
 #include "a7c2_open_gate_tables.h"
+#include "dsq_menu.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -53,6 +60,9 @@ PilotStatus host_cp_patch(uint64_t addr, const void *expected, const void *repla
 #define AOG_CONFIG_NAME PILOT_MODULE_CONFIG_NAME
 #define AOG_STATE_NAME "state.txt"
 #define AOG_BUF_MAX 4096u
+/* Scratch word inside the CP EXEC window, used by cp_write_test too.  Writing
+ * it with its current value wakes the v4 handler and makes it stamp PTCH. */
+#define AOG_CP_UIPC_PROBE_VA 0x00C64260ul
 
 enum {
     AOG_MODE_OFF = 0,
@@ -66,13 +76,15 @@ enum {
     AOG_STEP_OUTPUT = 1u << 2,
     AOG_STEP_ENCODER = 1u << 3,
     AOG_STEP_LCD = 1u << 4,
-    AOG_STEP_ALL = (1u << 5) - 1u,
+    AOG_STEP_DSQ = 1u << 5,
+    AOG_STEP_ALL = (1u << 6) - 1u,
 };
 
 struct aog_config {
     int mode;
     int family;      /* 0 = NTSC, 1 = PAL, -1 = auto */
     int lcd;
+    int dsq;         /* 0 = leave the De-Squeeze menu alone, 1 = apply, 2 = put back */
     int only;        /* AOG_STEP_* bitmask: which steps to write (default all) */
     int reset_first; /* rewind a previous boot's leftover patch to stock first */
     int settle_ms;
@@ -127,6 +139,7 @@ static void cfg_defaults(struct aog_config *cfg)
     cfg->mode = AOG_MODE_4K;
     cfg->family = -1; /* auto */
     cfg->lcd = 1;
+    cfg->dsq = 0;    /* the De-Squeeze menu is opt-in, as in the PC kit */
     cfg->only = AOG_STEP_ALL;
     cfg->reset_first = 0;
     cfg->settle_ms = 2000;
@@ -191,6 +204,40 @@ static int cfg_bool(const char *text, const char *key, int fallback)
     return cfg_int(text, key, fallback) != 0;
 }
 
+/* dsq: 0 = leave Sony's hidden menu alone (default), 1 = show it with nine
+ * preview choices, 2 = put it back.  Accept true/false and apply/putback/off. */
+static int cfg_dsq(const char *text)
+{
+    const char *at = cfg_find(text, "dsq");
+    char word[16];
+    size_t n = 0;
+
+    if (!at)
+        return 0;
+    while (*at == ' ' || *at == '\t')
+        at++;
+    if (strncmp(at, "true", 4) == 0)
+        return 1;
+    if (strncmp(at, "putback", 7) == 0)
+        return 2;
+    if (*at == '"') {
+        at++;
+        while (*at && *at != '"' && n + 1 < sizeof(word))
+            word[n++] = *at++;
+        word[n] = '\0';
+        if (strcmp(word, "apply") == 0 || strcmp(word, "true") == 0)
+            return 1;
+        if (strcmp(word, "putback") == 0 || strcmp(word, "restore") == 0)
+            return 2;
+        return 0;
+    }
+    {
+        int value = aog_atoi(at, 0);
+
+        return value >= 2 ? 2 : value;
+    }
+}
+
 static void cfg_str(const char *text, const char *key, char *out, size_t cap, const char *fallback)
 {
     const char *at = cfg_find(text, key);
@@ -246,6 +293,7 @@ static void cfg_load(struct aog_run *run)
     else
         run->cfg.family = -1; /* auto */
     run->cfg.lcd = cfg_bool(text, "lcd", 1);
+    run->cfg.dsq = cfg_dsq(text);
     run->cfg.only = 0;
     if (strstr(text, "\"only\"")) {
         char only[64];
@@ -264,6 +312,8 @@ static void cfg_load(struct aog_run *run)
                 run->cfg.only |= AOG_STEP_ENCODER;
             if (strstr(only, "lcd"))
                 run->cfg.only |= AOG_STEP_LCD;
+            if (strstr(only, "dsq"))
+                run->cfg.only |= AOG_STEP_DSQ;
         }
     } else {
         run->cfg.only = AOG_STEP_ALL;
@@ -272,10 +322,10 @@ static void cfg_load(struct aog_run *run)
     run->cfg.settle_ms = cfg_int(text, "settle_ms", 2000);
     run->cfg.retries = cfg_int(text, "retries", 20);
     run->cfg.retry_ms = cfg_int(text, "retry_ms", 500);
-    aog_log(run, "%s config mode=%s family=%s lcd=%d only=0x%x reset_first=%d settle_ms=%d retries=%d/%dms",
+    aog_log(run, "%s config mode=%s family=%s lcd=%d dsq=%d only=0x%x reset_first=%d settle_ms=%d retries=%d/%dms",
             AOG_LOG_PREFIX, mode,
             run->cfg.family < 0 ? "auto" : (run->cfg.family ? "pal" : "ntsc"), run->cfg.lcd,
-            (unsigned)run->cfg.only, run->cfg.reset_first, run->cfg.settle_ms,
+            run->cfg.dsq, (unsigned)run->cfg.only, run->cfg.reset_first, run->cfg.settle_ms,
             run->cfg.retries, run->cfg.retry_ms);
 }
 
@@ -293,8 +343,8 @@ static void cfg_write_state(struct aog_run *run, const char *result)
     memset(when, 0, sizeof(when));
     if (run->api->time_utc)
         (void)run->api->time_utc(when, sizeof(when));
-    (void)snprintf(text, sizeof(text), "mode=%s\nfamily=%s\nlcd=%d\nresult=%s\nutc=%s\n",
-                   mode, family, run->cfg.lcd, result, when);
+    (void)snprintf(text, sizeof(text), "mode=%s\nfamily=%s\nlcd=%d\ndsq=%d\nresult=%s\nutc=%s\n",
+                   mode, family, run->cfg.lcd, run->cfg.dsq, result, when);
     if (run->api->file && run->api->file->write)
         (void)run->api->file->write(run->api->file, AOG_STATE_NAME, text);
 }
@@ -1011,151 +1061,89 @@ static int wait_ready(struct aog_run *run)
     return -1;
 }
 
-/* The kit writes CP memory through libsencore's sen_dma_transfer (its helper
- * readcheck.c does exactly that), not through the CP UIPC patch.  On this
- * camera the UIPC boot remap did not take effect at run time: the first
- * message resets the CP.  The three libsencore entry points are resolved once,
- * after the library is confirmed mapped in this process. */
-typedef uint64_t (*aog_dmm_alloc_fn)(uint32_t size, uint32_t *handle);
-typedef uint64_t (*aog_dmm_free_fn)(uint32_t handle);
-typedef uint32_t (*aog_sen_dma_fn)(uint32_t dir, uint64_t src, uint64_t dst, uint32_t size);
-
-static aog_dmm_alloc_fn g_dmm_alloc __attribute__((unused));
-static aog_dmm_free_fn g_dmm_free __attribute__((unused));
-static aog_sen_dma_fn g_sen_dma __attribute__((unused));
-
-struct aog_dma {
-    int ready;
-    uint64_t phys;
-    uint32_t handle;
-    uint32_t lead;
-    void *map;
-    size_t map_len;
-};
-
-static struct aog_dma g_dma __attribute__((unused));
-
-static int dma_resolve(struct aog_run *run)
-{
-#ifdef AOG_HOST_TEST
-    (void)run;
-    return 0;
-#else
-    uint64_t base = aog_so_base("libsencore.so");
-
-    aog_log(run, "%s libsencore.so: %s", AOG_LOG_PREFIX, base ? "mapped" : "NOT mapped");
-    if (!base)
-        return -1;
-    g_dmm_alloc = (aog_dmm_alloc_fn)dlsym(RTLD_DEFAULT, "_Z9dmm_allocjPj");
-    g_dmm_free = (aog_dmm_free_fn)dlsym(RTLD_DEFAULT, "_Z8dmm_freej");
-    g_sen_dma = (aog_sen_dma_fn)dlsym(RTLD_DEFAULT, "sen_dma_transfer");
-    aog_log(run, "%s libsencore: dmm_alloc=%s dmm_free=%s sen_dma_transfer=%s",
-            AOG_LOG_PREFIX, g_dmm_alloc ? "found" : "missing",
-            g_dmm_free ? "found" : "missing", g_sen_dma ? "found" : "missing");
-    return (g_dmm_alloc && g_dmm_free && g_sen_dma) ? 0 : -1;
-#endif
-}
-
-/* One 4096-byte DMA buffer, mapped into this process, reused for every write.
- * readcheck.c allocates the same way and writes whole 64-byte lines. */
-static int __attribute__((unused)) dma_setup(struct aog_run *run)
-{
-#ifdef AOG_HOST_TEST
-    (void)run;
-    g_dma.ready = 1;
-    return 0;
-#else
-    uint64_t phys;
-    uint64_t page;
-    uint64_t lead;
-    size_t map_len;
-    void *map;
-
-    if (g_dma.ready)
-        return 0;
-    if (!g_dmm_alloc || !g_dmm_free || !g_sen_dma)
-        return -1;
-    phys = g_dmm_alloc(4096u, &g_dma.handle);
-    if (!phys) {
-        aog_fail(run, "dmm_alloc(4096) failed");
-        return -1;
-    }
-    page = phys & ~((uint64_t)PM_PAGE_SIZE - 1ULL);
-    lead = phys - page;
-    map_len = (size_t)((lead + 4096u + PM_PAGE_SIZE - 1ULL) & ~(PM_PAGE_SIZE - 1ULL));
-    if (avcam_open(run) != 0)
-        goto fail;
-    map = mmap(NULL, map_len, PROT_READ | PROT_WRITE, MAP_SHARED, run->devmem_fd, (off_t)page);
-    if (map == MAP_FAILED) {
-        aog_fail(run, "mmap of the DMA buffer 0x%llx failed errno=%d",
-                 (unsigned long long)phys, errno);
-        goto fail;
-    }
-    g_dma.phys = phys;
-    g_dma.lead = (uint32_t)lead;
-    g_dma.map = map;
-    g_dma.map_len = map_len;
-    g_dma.ready = 1;
-    aog_log(run, "%s DMA buffer phys=0x%llx lead=0x%x", AOG_LOG_PREFIX,
-            (unsigned long long)phys, g_dma.lead);
-    return 0;
-fail:
-    (void)g_dmm_free(g_dma.handle);
-    g_dma.handle = 0;
-    return -1;
-#endif
-}
-
-/* Write `len` bytes at CP `addr` the way the kit does: read the whole 64-byte
- * lines, splice the bytes in, send the lines through sen_dma_transfer(dir=1). */
+/* CP writes go through the A7 C II uipc v4 patch now installed on the camera.
+ * cp_mem->patch checks the old value on the CP side, so passing the bytes we
+ * just read makes every write guarded as well as read back by the caller. */
 static int cp_write_span(struct aog_run *run, uint32_t addr, const uint8_t *bytes, uint32_t len)
 {
+    uint8_t expected[AOG_BUF_MAX];
+    PilotStatus rc;
+
+    if (!len || len > sizeof(expected)) {
+        aog_fail(run, "cp_write_span 0x%08x+%u is not a valid size", addr, len);
+        return -1;
+    }
+    if (cp_read(run, addr, expected, len, "CP write guard") != 0)
+        return -1;
 #ifdef AOG_HOST_TEST
-    (void)run;
-    if (!len)
-        return -1;
-    return host_cp_patch(addr, NULL, bytes, len) == PILOT_STATUS_OK ? 0 : -1;
+    rc = host_cp_patch(addr, expected, bytes, len);
 #else
-    uint32_t base = addr & ~63u;
-    uint32_t end = (addr + len + 63u) & ~63u;
-    uint32_t span = end - base;
-    uint8_t line[4096];
-
-    if (!len || span > sizeof(line)) {
-        aog_fail(run, "cp_write_span 0x%08x+%u does not fit one line set", addr, len);
+    if (!run->api->cp_mem || !run->api->cp_mem->patch) {
+        aog_fail(run, "cp_mem->patch missing (need the current Pilot build)");
         return -1;
     }
-    if (cp_read(run, base, line, span, "CP write read") != 0)
+    rc = run->api->cp_mem->patch((uint64_t)addr, expected, bytes, len);
+#endif
+    if (rc != PILOT_STATUS_OK) {
+        aog_fail(run, "cp_mem->patch 0x%08x+%u rc=%d", addr, len, (int)rc);
         return -1;
-    memcpy(line + (addr - base), bytes, len);
-    if (dma_setup(run) != 0) {
-        aog_fail(run, "DMA channel is not usable (libsencore not mapped or symbols missing)");
-        return -1;
-    }
-    memcpy((uint8_t *)g_dma.map + g_dma.lead, line, span);
-    pm_dcache_clean_inval((uint8_t *)g_dma.map + g_dma.lead, span);
-    {
-        uint32_t rc = g_sen_dma(1u, g_dma.phys, base, span);
-
-        if (rc != 0u) {
-            aog_fail(run, "sen_dma_transfer(dir=1) 0x%08x+%u returned 0x%x", base, span, rc);
-            return -1;
-        }
     }
     return 0;
-#endif
 }
 
 /* ------------------------------------------------------------- patch sets */
 
+/* Kick the UIPC v4 channel with one real write into the unused cave-tail
+ * scratch word.  pilot_cp_mem.c only probes v4 when a patch actually changes
+ * bytes -- a same-value patch returns early and never stamps 0xC64220 with
+ * 'PTCH'.  The scratch word is never read, so it stays flipped until boot. */
+static int cp_uipc_activate(struct aog_run *run)
+{
+    uint8_t cur[4];
+    uint8_t flip[4];
+    PilotStatus rc;
+
+    if (!run->api->cp_mem || !run->api->cp_mem->patch) {
+        aog_fail(run, "cp_mem->patch missing (need the current Pilot build)");
+        return -1;
+    }
+    aog_log(run, "%s uipc probe: reading scratch 0x%x", AOG_LOG_PREFIX, AOG_CP_UIPC_PROBE_VA);
+    if (cp_read(run, AOG_CP_UIPC_PROBE_VA, cur, sizeof(cur), "uipc probe") != 0)
+        return -1;
+    memcpy(flip, cur, sizeof(flip));
+    flip[0] ^= 0x5au; /* make the patch differ; the word itself is unused */
+
+    aog_log(run, "%s uipc probe: stamp write", AOG_LOG_PREFIX);
+#ifdef AOG_HOST_TEST
+    rc = host_cp_patch(AOG_CP_UIPC_PROBE_VA, cur, flip, sizeof(cur));
+#else
+    rc = run->api->cp_mem->patch(AOG_CP_UIPC_PROBE_VA, cur, flip, sizeof(cur));
+#endif
+    if (rc != PILOT_STATUS_OK) {
+        aog_fail(run, "uipc v4 probe at 0x%x rc=%d", AOG_CP_UIPC_PROBE_VA, (int)rc);
+        return -1;
+    }
+    /* Leave the scratch word flipped.  It is never read by the firmware, and
+     * one UIPC transaction instead of two avoids a second chance to hang in
+     * the ACK wait during early boot.  A cold boot zeroes it again. */
+    aog_log(run, "%s uipc probe: done", AOG_LOG_PREFIX);
+    return 0;
+}
+
 static int cp_patch_installed(struct aog_run *run)
 {
     uint8_t sig[16];
+    const struct aog_cp_window *status = NULL;
     uint32_t i;
 
     for (i = 0; i < AOG_CP_WINDOW_COUNT; i++) {
         const struct aog_cp_window *w = &aog_cp_windows[i];
 
+        if (strcmp(w->id, "uipc-v4-status") == 0) {
+            status = w;
+            continue;
+        }
+        aog_log(run, "%s checking CP patch window %s at 0x%x", AOG_LOG_PREFIX, w->id, w->va);
         if (cp_read(run, w->va, sig, w->len, "CP patch check") != 0) {
             aog_fail(run, "CP patch window %s: cannot read 0x%x", w->id, w->va);
             return -1;
@@ -1167,7 +1155,26 @@ static int cp_patch_installed(struct aog_run *run)
             return -1;
         }
     }
-    aog_log(run, "%s CP patch windows present: %u/%u", AOG_LOG_PREFIX,
+    if (!status)
+        return -1;
+    /* On a warm boot the status page may still hold the stamp.  Do not spend
+     * two more UIPC round trips if the channel is already live. */
+    if (cp_read(run, status->va, sig, status->len, "uipc status") != 0)
+        return -1;
+    aog_log(run, "%s uipc status page reads %02x%02x%02x%02x", AOG_LOG_PREFIX,
+            sig[0], sig[1], sig[2], sig[3]);
+    if (memcmp(sig, status->sig, status->len) != 0 &&
+        cp_uipc_activate(run) != 0)
+        return -1;
+    if (cp_read(run, status->va, sig, status->len, "uipc status") != 0)
+        return -1;
+    if (memcmp(sig, status->sig, status->len) != 0) {
+        aog_fail(run, "uipc v4 status page at 0x%x holds %02x%02x%02x%02x, expected 48435450 "
+                      "(LE32 PTCH); the CP patch is flashed but the write channel is not live",
+                 status->va, sig[0], sig[1], sig[2], sig[3]);
+        return -1;
+    }
+    aog_log(run, "%s CP patch windows present: %u/%u, uipc v4 live", AOG_LOG_PREFIX,
             (unsigned)AOG_CP_WINDOW_COUNT, (unsigned)AOG_CP_WINDOW_COUNT);
     return 0;
 }
@@ -1256,6 +1263,15 @@ static int precheck_state(struct aog_run *run, const struct aog_state *state)
         if (rec_apply(run, state->sensor->record, rec_addr, 1, &applied, &skipped) != 0)
             return -1;
     }
+    if (run->cfg.dsq == 1 && (run->cfg.only & AOG_STEP_DSQ)) {
+        struct aog_dsq_counts dsq;
+
+        (void)snprintf(run->step, sizeof(run->step), "dsq/precheck");
+        if (aog_dsq_run(run->api, 0, 1, run->err, sizeof(run->err), &dsq) != 0)
+            return -1;
+        aog_log(run, "%s dsq precheck: %u site(s) to write, %u already in place", AOG_LOG_PREFIX,
+                dsq.applied, dsq.skipped);
+    }
     aog_log(run, "%s precheck %s: stock bytes match, no write yet", AOG_LOG_PREFIX, state->name);
     return 0;
 }
@@ -1268,7 +1284,7 @@ static int apply_state(struct aog_run *run, const struct aog_state *state)
     uint32_t skipped = 0;
 
     if (!(run->cfg.only & (AOG_STEP_DMM | AOG_STEP_SENSOR | AOG_STEP_OUTPUT |
-                           AOG_STEP_ENCODER | AOG_STEP_LCD))) {
+                           AOG_STEP_ENCODER | AOG_STEP_LCD | AOG_STEP_DSQ))) {
         aog_log(run, "%s nothing selected to write (only=0x%x)", AOG_LOG_PREFIX,
                 (unsigned)run->cfg.only);
         return 0;
@@ -1342,6 +1358,19 @@ static int apply_state(struct aog_run *run, const struct aog_state *state)
     } else {
         aog_log(run, "%s step=5 lcd skipped (lcd=false)", AOG_LOG_PREFIX);
     }
+
+    if (run->cfg.dsq == 1 && (run->cfg.only & AOG_STEP_DSQ)) {
+        struct aog_dsq_counts dsq;
+
+        (void)snprintf(run->step, sizeof(run->step), "step6/dsq-menu");
+        if (!run->cfg.lcd)
+            aog_log(run, "%s note: the PC kit needs the rear-screen step for the DSQ menu; "
+                         "lcd=false was selected", AOG_LOG_PREFIX);
+        if (aog_dsq_run(run->api, 0, 0, run->err, sizeof(run->err), &dsq) != 0)
+            return -1;
+        aog_log(run, "%s step=6 dsq-menu applied=%u skipped=%u", AOG_LOG_PREFIX,
+                dsq.applied, dsq.skipped);
+    }
     return 0;
 }
 
@@ -1354,6 +1383,20 @@ static void *aog_worker(void *arg)
     pm_sleep_ms((uint32_t)run->cfg.settle_ms);
     cfg_load(run);
     (void)snprintf(run->step, sizeof(run->step), "start");
+    if (run->cfg.dsq == 2) {
+        struct aog_dsq_counts dsq;
+
+        (void)snprintf(run->step, sizeof(run->step), "dsq/putback");
+        if (aog_dsq_run(run->api, 1, 0, run->err, sizeof(run->err), &dsq) != 0) {
+            aog_log(run, "%s STOPPED at %s: %s", AOG_LOG_PREFIX, run->step, run->err);
+            cfg_write_state(run, "failed");
+            return NULL;
+        }
+        aog_log(run, "%s DSQ MENU PUT BACK: %u site(s) restored, %u already stock",
+                AOG_LOG_PREFIX, dsq.applied, dsq.skipped);
+        cfg_write_state(run, "off");
+        return NULL;
+    }
     if (run->cfg.mode == AOG_MODE_OFF) {
         aog_log(run, "%s mode=off: nothing is written", AOG_LOG_PREFIX);
         cfg_write_state(run, "off");
@@ -1368,7 +1411,6 @@ static void *aog_worker(void *arg)
     }
     aog_log(run, "%s channels ready: CP answered, libmpr=%s", AOG_LOG_PREFIX,
             run->libmpr_found ? "mapped" : "NOT mapped");
-    (void)dma_resolve(run);
     if (cp_patch_installed(run) != 0) {
         aog_log(run, "%s STOPPED before any write: %s", AOG_LOG_PREFIX, run->err);
         cfg_write_state(run, "failed");
@@ -1461,10 +1503,11 @@ static void *aog_worker(void *arg)
     }
 
     if (run->cfg.only == AOG_STEP_ALL) {
-        aog_log(run, "%s ALL STEPS IN PLACE (%s, %s): record 4K 24p/25p, full frame. "
+        aog_log(run, "%s ALL STEPS IN PLACE (%s, %s%s): record 4K 24p/25p, full frame. "
                      "A cold boot restores the camera.",
                 AOG_LOG_PREFIX, run->cfg.mode == AOG_MODE_4K ? "3840x2560" : "5760x3840",
-                run->cfg.family ? "PAL" : "NTSC");
+                run->cfg.family ? "PAL" : "NTSC",
+                run->cfg.dsq == 1 ? ", De-Squeeze Display menu" : "");
     } else {
         aog_log(run, "%s partial run: only=0x%x; the camera is NOT in the full open-gate state",
                 AOG_LOG_PREFIX, (unsigned)run->cfg.only);

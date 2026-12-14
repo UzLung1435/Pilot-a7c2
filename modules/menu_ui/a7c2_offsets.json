@@ -1,0 +1,147 @@
+{
+  "schema": "pilot.menu-ui-offsets.v2",
+  "target": {
+    "model": "Sony ILCE-7CM2 (A7C II)",
+    "firmware": "2.01",
+    "appfw_size": 99960744,
+    "appfw_sha256": "1aaeb8fbe0297950cab454d498d1a5ba874f91542aa2737aae27a73971e324d7",
+    "accepted_appfw_sha256": [
+      "1aaeb8fbe0297950cab454d498d1a5ba874f91542aa2737aae27a73971e324d7",
+      "2ea02f7ecbc5bb917316fe8ef4ce5ffd87eb66efaae78ba2ce11420552df539b"
+    ],
+    "coordinate_rule": "PT_LOAD[0] VA equals file offset; PT_LOAD[1] VA equals file offset + 0x10000",
+    "evidence_db": "D:/Code/Sony_Cam_Compare/appFw.so.i64"
+  },
+  "overturned": [
+    {
+      "claim": "A7C II has no layout arrays; screens are built from named widgets only",
+      "verdict": "FALSE",
+      "evidence": "scr7001_1004_presenter ctor sub_1D1DFCC loads a 12-item x 0x34 layout array from GOT 0x5BA3A08 / 0x5B541F0 and passes it to sub_1AC51C8(...,12) and sub_1B57FB8(...,12). Both arrays carry the 0xB81/0x250E marker at a fixed 0x34 stride."
+    },
+    {
+      "claim": "A7C II has no global current-group / current-item getter",
+      "verdict": "FALSE",
+      "evidence": "runtime globals 0x7E68AA8 (current item) / 0x7E82E70 (original value) and the three menu caches are consumed directly; see a7c2-re/report/2026-11-05-appfw-source-rebuild/MENU-NATIVE-API.md."
+    },
+    {
+      "claim": "A custom menu item cannot be added on A7C II",
+      "verdict": "FALSE (static-table route only)",
+      "evidence": "a7c2-re custom-menu-direct-validation.json (run-bjiu597c) records entry 0x601, 7 custom rows, one ENTER opens a native page, one MENU returns, original seven rows preserved."
+    },
+    {
+      "claim": "TextSprite::setString has exactly one call site in the whole system",
+      "verdict": "PARTIAL",
+      "evidence": "appFw.so has exactly one PLT call site for each of setString(uint), setString(const char*) and prefetchTextImage, all inside view_string::draw at 0x1827F8C. Other DSOs resolve libObj's implementation directly, so this is a property of appFw's PLT, not of the whole process."
+    }
+  ],
+  "got_slots": {
+    "page_table":            { "slot": "0x5B4CFD0", "value": "0x51F7810" },
+    "menu_table":            { "slot": "0x5B80EC0", "value": "0x51DF8C8" },
+    "layout_a":              { "slot": "0x5BA3A08", "value": "0x4034A30" },
+    "layout_b":              { "slot": "0x5B541F0", "value": "0x4034788" },
+    "name_table":            { "slot": "0x5B82BB8", "value": "0x4034CD8" },
+    "name_string":           { "slot": "0x5B6D508", "value": "0x4034D08" },
+    "presenter_vtable":      { "slot": "0x5B8C5E0", "value": "0x5AFAE90" },
+    "controller_vtable":     { "slot": "0x5B513F8", "value": "0x5B135D0" },
+    "list_controller_vtable":{ "slot": "0x5B135E0", "value": "0x21824B4" },
+    "list_presenter_vtable": { "slot": "0x5AFAEA0", "value": "0x1C335D0" },
+    "root_enter":            { "slot": "0x5B13598", "value": "0x217CBD8" },
+    "open_screen":           { "slot": "0x5B0C498", "value": "0x1E77DD8" },
+    "member_dispatch":       { "slot": "0x5921EF0", "value": "0x18E56B8" },
+    "alias":                 { "slot": "0x597DCA8", "value": "0x1B66D8C" },
+    "normal":                { "slot": "0x597D590", "value": "0x1B6EA38" },
+    "reverse":               { "slot": "0x597DCB0", "value": "0x1B66FD8" },
+    "builder":               { "slot": "0x597DD28", "value": "0x1B5AC70" }
+  },
+  "set_string_got": {
+    "rid":  "0x5BC1FE8",
+    "cstr": "0x5BC1010",
+    "static_value": "0x165CFD0",
+    "plt_rid":  "0x165EFC0",
+    "plt_cstr": "0x165D010",
+    "plt_prefetch": "0x165EE20",
+    "single_call_site": "0x1827F8C"
+  },
+  "factory_slots": {
+    "primary_item_factory":  { "slot": "0x5204410", "value": "0x1E0F6E4" },
+    "list_presenter_factory":{ "slot": "0x5208430", "value": "0x1D1E1D8", "sid": "0x2CB" },
+    "list_controller_factory":{ "slot": "0x5208438", "value": "0x1CF7840" },
+    "outer_presenter_factory":{ "slot": "0x52083D0", "value": "0x1D1D3D0", "sid": "0x2CA" },
+    "outer_controller_factory":{ "value": "0x1CF7668" }
+  },
+  "layout_arrays": {
+    "a": "0x4034A30",
+    "b": "0x4034788",
+    "item_size": "0x34",
+    "item_count": 12,
+    "rid_offset": "0x04",
+    "marker1_offset": "0x1C",
+    "marker1": "0xB81",
+    "marker2_offset": "0x20",
+    "marker2": "0x250E",
+    "name_table": "0x4034CD8",
+    "name_offsets": ["0x0", "0x2d", "0x42", "0x57", "0x6e", "0x8a", "0x95", "0xa5", "0xb0", "0xc6", "0xdd", "0xf4"]
+  },
+  "menu_table": {
+    "base": "0x51DF8C8",
+    "size": "0x15480",
+    "category_count": 8,
+    "category_base_offset": "0x08",
+    "category_stride": "0x2B30",
+    "group_count_offset": "0x08",
+    "groups_offset": "0x10",
+    "group_stride": "0x2E0",
+    "pilot_slot_offset": "0x2F8",
+    "pilot_slot_must_be_zero": true
+  },
+  "page_table": {
+    "base": "0x51F7810",
+    "entry_size": "0x60",
+    "stock_count": "0x360",
+    "sid_offset": "0x20"
+  },
+  "screens": {
+    "outer_item_list": "0x2CA",
+    "item_list": "0x2CB",
+    "info": "0x220",
+    "setting": "0xD4",
+    "none": "0x4B7",
+    "transport_root": "0x601"
+  },
+  "runtime_caches": {
+    "primary": "0x7CF5D68",
+    "presenter": "0x7CEE700",
+    "item_presenter": "0x7CFD510",
+    "current_item": "0x7E68AA8",
+    "original_value": "0x7E82E70",
+    "presenter_pool": "0x7603168",
+    "controller_pool": "0x7603190",
+    "native_rows": 7,
+    "slots": 20,
+    "rows_per_screen": 7
+  },
+  "key_records": {
+    "base": "0x5BC2B60",
+    "first_words": ["0x2", "0x2010000", "0x2010002", "0x2010001", "0x6", "0x2010003", "0x2010005", "0x2010004", "0x4", "0x2010006", "0x2010008", "0x2010007"]
+  },
+  "descriptor": {
+    "template": "0x5A21D80",
+    "label_rid": "0x021C6542",
+    "screen_id": "0x220",
+    "visibility_fn": "0x1BF20E0"
+  },
+  "view_string_draw": {
+    "address": "0x1827F8C",
+    "prologue16": "fd7bada9fd03009101104839f35301a9",
+    "view_rid_offset": "0x208",
+    "view_cstr_offset": "0x210"
+  },
+  "status": "static-and-IDA-verified; camera/qemu runtime validation pending for table correction",
+  "sources": [
+    "IDA MCP appFw.so.i64 (xrefs_to / get_bytes / decompile)",
+    "a7c2-re/report/2026-11-05-appfw-source-rebuild/CUSTOM-MENU-ENTRY.md",
+    "a7c2-re/report/2026-11-05-appfw-source-rebuild/MENU-NATIVE-API.md",
+    "a7c2-re/report/2026-11-05-appfw-source-rebuild/custom-menu-direct-validation.json",
+    "tmp/menu_ui-legacy-docs/ida_tools/ida-output-2.txt (DATA/GOT REFERENCES for sub_1D1DFCC)"
+  ]
+}

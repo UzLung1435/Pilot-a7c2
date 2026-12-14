@@ -34,9 +34,12 @@ DEFAULT_OUT = MODULE_DIR / "a7c2_open_gate_tables.h"
 
 # --- addresses the module and Pilot route (patch/pilot_cp_mem.c) ------------
 CP_CODE_START = 0x00128000
-CP_CODE_END = 0x011D8000
+# Runtime A7 C II segment table: readonly-data ends here; above it is
+# initialized-data and must use the /dev/pcidma data path, not UIPC code writes.
+CP_CODE_END = 0x010C6B84
 CP_SELF_START = 0x00C63EA4
-CP_SELF_END = 0x00C641A4
+CP_SELF_END = 0x00C64240
+CP_UIPC_STATUS_VA = 0x00C64220
 CP_IMAGE_RO_END = 0x01000000
 
 AVCAM_PHYS = 0x401000000
@@ -70,12 +73,14 @@ CP_VA_BASE = 0x108000
 
 
 def cp_windows():
-    """All four windows of patch.a7c2.json's cp.patch, as (id, VA, first 16 bytes).
+    """The form-0 CP patch windows, as (id, VA, first 16 bytes).
 
-    The handler alone is not enough: its cave sits in a CP readonly/XN page and
-    only the two boot-remap windows make that page executable.  Sending a UIPC
-    message without them jumps into an XN page and resets the CP - which is
-    exactly what a camera with only the handler showed."""
+    Current spec: `readonly-exec-flag` flips XN on the readonly-data mapping,
+    `receiver-hook` branches into the cave and `uipc-v4-handler` is the handler.
+    The form-1 boot-remap stub is obsolete (it was never in the final map).
+    We also pin the handler's live 'PTCH' status page: a v4 probe writes the
+    LE32 magic 0x50544348, so the bytes are 48 43 54 50 (not ASCII "PTCH").
+    Seeing it means UIPC is really usable, not just flashed into the image."""
     d = json.loads(read_text(CP_MAP))
     cp = d.get("cp", {}).get("patch")
     if not cp or not cp.get("patches"):
@@ -86,6 +91,7 @@ def cp_windows():
         if not after:
             die("cp window %s has no bytes" % p.get("id"))
         out.append((p.get("id", "?"), int(p["offset"]) + CP_VA_BASE, after[:16]))
+    out.append(("uipc-v4-status", CP_UIPC_STATUS_VA, b"PTCH"[::-1]))
     return out
 
 
@@ -572,10 +578,10 @@ def main() -> None:
     e.emit("#define AOG_REC_IMAGER       0x%08Xul" % REC_IMAGER)
     e.emit("#define AOG_REC_CTRL_DRVPARAM 0x%Xul" % REC_CTRL_DRVPARAM)
     windows = cp_windows()
-    e.emit("/* The four windows of patch.a7c2.json's cp.patch (VA = file offset + 0x108000):")
-    e.emit(" * receiver-hook, uipc-v4-handler and the two boot-remap windows that make the")
-    e.emit(" * handler's cave executable.  A UIPC message may only be sent when all four are")
-    e.emit(" * installed; see patch/cp/a7c2_uipc_v4/README.md. */")
+    e.emit("/* The form-0 CP patch windows of patch.a7c2.json (VA = file offset + 0x108000):")
+    e.emit(" * readonly-exec-flag (XN cleared), receiver-hook, uipc-v4-handler and the")
+    e.emit(" * handler's live PTCH status page (LE32 0x50544348).  All must be present before a UIPC")
+    e.emit(" * write; see patch/cp/a7c2_uipc_v4/README.md. */")
     e.emit("struct aog_cp_window { const char *id; uint32_t va; uint16_t len; const uint8_t *sig; };")
     for i, (wid, va, sig) in enumerate(windows):
         e.emit("static const uint8_t aog_cp_sig_%d[%d] = { %s };" %

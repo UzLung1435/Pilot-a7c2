@@ -12,7 +12,7 @@ trap 'rm -rf "$TMP"' EXIT
 
 "$CC" -std=c11 -O1 -g -Wall -Wextra -Werror -DAOG_HOST_TEST -DPILOT_MODEL_A7C2 \
     -I "$ROOT/patch" -I "$ROOT/sdk" -I "$MOD" \
-    "$MOD/pilot_a7c2_open_gate.c" "$MOD/tests/host_test.c" \
+    "$MOD/pilot_a7c2_open_gate.c" "$MOD/dsq_menu.c" "$MOD/tests/host_test.c" \
     -o "$TMP/aog_host_test" -lpthread
 
 "$TMP/aog_host_test"
