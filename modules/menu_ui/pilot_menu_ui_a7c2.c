@@ -692,7 +692,8 @@ static void pilot_set_string_rid_hook(void *sprite, uint32_t rid)
         g_orig_set_rid(sprite, rid);
 }
 
-static int phase_hook_text(void)
+/* Unused in the RUNTIME_CACHE build: that backend owns this GOT slot. */
+static int __attribute__((unused)) phase_hook_text(void)
 {
     union { void *object; set_rid_fn fn; } rid;
     union { void *object; set_cstr_fn fn; } cstr;

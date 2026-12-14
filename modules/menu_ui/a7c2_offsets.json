@@ -130,6 +130,23 @@
     "screen_id": "0x220",
     "visibility_fn": "0x1BF20E0"
   },
+  "native_backend_preflight": {
+    "_note": "static checks performed by a7c2_native/a7c2_201_menu.c::a7c2_menu_install(); a mismatch returns -2 before any write",
+    "descriptor": { "slot": "0x5A21D80", "label_rid": "0x021C6542", "screen_id": "0x220", "visibility_fn": "0x1BF20E0" },
+    "return_one": { "slot": "0x1BF20E0", "words": ["0x52800020", "0xD65F03C0"] },
+    "must_be_zero": ["0x5204420", "0x5921EF8"],
+    "presenter_vtable": { "slot": "0x5B08C00", "update": "0x1E0F8D4", "rebuild": "0x1C772A0" },
+    "hook_slots": {
+      "page_220_factory": { "slot": "0x5204410", "value": "0x1E0F6E4" },
+      "member_dispatch":  { "slot": "0x5921EF0", "value": "0x18E56B8" },
+      "root_enter":       { "slot": "0x5B13598", "value": "0x217CBD8" },
+      "alias":            { "slot": "0x597DCA8", "value": "0x1B66D8C" },
+      "normal":           { "slot": "0x597D590", "value": "0x1B6EA38" },
+      "reverse":          { "slot": "0x597DCB0", "value": "0x1B66FD8" },
+      "builder":          { "slot": "0x597DD28", "value": "0x1B5AC70" },
+      "text_uint":        { "slot": "0x5BC1FE8", "value": "0x165CFD0" }
+    }
+  },
   "view_string_draw": {
     "address": "0x1827F8C",
     "prologue16": "fd7bada9fd03009101104839f35301a9",

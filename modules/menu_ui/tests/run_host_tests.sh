@@ -19,14 +19,18 @@ trap 'rm -rf "$TMP"' EXIT
 echo "== 1/3 offset manifest =="
 python3 "$MODULE_DIR/verify_a7c2_offsets.py" "$IMAGE"
 
-for variant in default correction; do
-    if [ "$variant" = "correction" ]; then
-        EXTRA="-DPILOT_A7C2_TABLE_CORRECTION"
-        echo "== 3/3 backend host test (table correction) =="
-    else
-        EXTRA=""
-        echo "== 2/3 backend host test (default) =="
-    fi
+for variant in default correction entry; do
+    case "$variant" in
+        correction)
+            EXTRA="-DPILOT_A7C2_TABLE_CORRECTION"
+            echo "== 3/4 backend host test (table correction) ==" ;;
+        entry)
+            EXTRA="-DPILOT_A7C2_RUNTIME_CACHE"
+            echo "== 4/4 backend host test (runtime-cache direct entry) ==" ;;
+        *)
+            EXTRA=""
+            echo "== 2/4 backend host test (default) ==" ;;
+    esac
     # shellcheck disable=SC2086
     "$CC" -std=c11 -Wall -Wextra -Werror -DPILOT_MODEL_A7C2 $EXTRA \
         -I "$ROOT/patch" -I "$MODULE_DIR" \

@@ -1,0 +1,28 @@
+# Recovery-safe defaults. Copy to X:/pilot/modules/pilot_pplut_still_a7c2/config.txt
+# enable=0: module is read-only diagnostics, no AP/CP patch at all.
+# cp=0:     AP patches may be applied, but NO CP hook/stub is installed.
+#           A7 C II CP panic leaves no AP log, so only set cp=1 after the
+#           AP-only configuration has been verified stable.
+enable=0
+cp=0
+# haita=1 zeros PRM_HAITA_setting_picture_profile_system_mode static counts
+# ([4,4,5,4] at .data.rel.ro 0x05245DE8/DF8/E08/E18). AP-only, no CP code.
+haita=0
+# lutgate=1 applies the 16-byte is_lut_effective patch to sub_0303DE48
+# (allows w0==2 and adjusts cmp w0,#6 -> cmp w0,#4). Default 0.
+lutgate=0
+# nodeflags=1 sets the PPLUT1..4 value-node availability bytes
+# (+0x04/+0x14/+0x26/+0x2C at 0x059B2B70..D98, step 0xB8) from 0 to 1.
+nodeflags=0
+# fn80=1 makes the four PPLUT getters (0x01BB97DC/A4/6C/34) read PP11's
+# availability byte (+0x20) instead of their own (+0x21..+0x24). Default 0.
+fn80=0
+# displut=1 applies display LUT bypass (0x0352C5A0, 0x034EBB00). Default 0.
+displut=0
+# 0=crop+4 ports, 1=crop+P0, 2=crop+P1, 3=raw+P0, 4=raw+P1, 5=bypass
+mode=0
+crop=1
+# cc=1 applies CP CC route + Gamma probe when cp=1 (default 1 when cp=1)
+cc=1
+# lv=1 enables Still LiveView 3D LUT hook when cp=1 (0=off, 1=on, 2=bypass)
+lv=1

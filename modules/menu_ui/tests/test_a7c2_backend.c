@@ -14,12 +14,53 @@
  *   2. dependency services report honest capabilities (no hook => no bit);
  *   3. services without a backing hook return PILOT_STATUS_DISABLED;
  *   4. a single corrupted GOT slot aborts the install with zero writes;
- *   5. the capability/model query is exported for dependent modules.
+ *   5. the capability/model query is exported for dependent modules;
+ *   6. RUNTIME_CACHE build: text slot left untouched, open_screen chained,
+ *      MENU_ENTRY lit only when the a7c2-re backend installs successfully.
  */
 #include "../pilot_menu_ui_a7c2.c"
 
 #include <assert.h>
 #include <stdlib.h>
+
+/* ------------------------------------------------------------------ */
+/* Stubs for the a7c2-re direct-entry backend (host only)              */
+/* ------------------------------------------------------------------ */
+#ifdef PILOT_A7C2_RUNTIME_CACHE
+static int g_stub_install_rc;
+static int g_stub_install_calls;
+static size_t g_stub_module_count;
+static unsigned long g_stub_open_screen_hook;
+
+int pilot_runtime_cache_set_modules(char names[][64], size_t count)
+{
+    (void)names;
+    g_stub_module_count = count;
+    return (int)count;
+}
+
+int pilot_runtime_cache_install(uintptr_t base, void (*log_fn)(const char *))
+{
+    (void)base;
+    ++g_stub_install_calls;
+    if (log_fn)
+        log_fn("MENU_API_INSTALL stub");
+    return g_stub_install_rc;
+}
+
+void a7c2_menu_screen(unsigned int screen, unsigned long view,
+                      unsigned long tid)
+{
+    (void)screen;
+    (void)view;
+    (void)tid;
+}
+
+void a7c2_menu_set_open_screen_hook(unsigned long hook)
+{
+    g_stub_open_screen_hook = hook;
+}
+#endif
 
 /* ------------------------------------------------------------------ */
 /* Sparse synthetic appFw image                                       */
@@ -180,6 +221,11 @@ static void reset_backend(void)
     g_mod_count = 0;
     g_patch_calls = 0;
     memset(g_rid_overrides, 0, sizeof(g_rid_overrides));
+#ifdef PILOT_A7C2_RUNTIME_CACHE
+    /* Previous runs chained open_screen; preflight expects the stock value. */
+    put_u64(g_fake_base + A7C2_GOT_OPEN_SCREEN,
+            g_fake_base + A7C2_OPEN_SCREEN_OFF);
+#endif
 }
 
 int main(void)
@@ -196,23 +242,30 @@ int main(void)
 
     build_image();
 
-    /* --- 1. default install: preflight only, zero writes --------------- */
+    /* --- 1. install: preflight + expected write count ----------------- */
     reset_backend();
     g_api = &api;
     g_appfw_base = g_fake_base;
+#ifdef PILOT_A7C2_RUNTIME_CACHE
+    g_stub_install_rc = 0;
+    g_stub_install_calls = 0;
+#endif
     PilotStatus st = install_menu_ui();
     assert(st == PILOT_STATUS_OK);
     assert(g_phase_mask & (1u << 0));   /* preflight */
     assert(g_phase_mask & (1u << 1));   /* clone     */
     assert(g_phase_mask & (1u << 3));   /* publish   */
-#ifdef PILOT_A7C2_TABLE_CORRECTION
+#if defined(PILOT_A7C2_RUNTIME_CACHE)
+    assert(g_patch_calls == 1);         /* open_screen chain only */
+    assert(g_stub_install_calls == 1);
+    assert(g_stub_module_count == g_mod_count);
+    assert(g_stub_open_screen_hook != 0);
+    printf("PASS: runtime-cache install chained open_screen, text slot untouched\n");
+#elif defined(PILOT_A7C2_TABLE_CORRECTION)
     assert(g_patch_calls == 4);         /* 4 GOT-reachable tables published */
-#else
-    assert(g_patch_calls == 0);         /* safe default */
-#endif
-#ifdef PILOT_A7C2_TABLE_CORRECTION
     printf("PASS: table correction published 4 GOT-reachable cloned tables\n");
 #else
+    assert(g_patch_calls == 0);         /* safe default */
     printf("PASS: default install performs zero firmware writes\n");
 #endif
 
@@ -221,19 +274,26 @@ int main(void)
     assert(caps & PILOT_UI_CAP_OPTIONS);
     assert(caps & PILOT_UI_CAP_MODULE_DESC);
     assert(caps & PILOT_UI_CAP_LANGUAGE);
-    assert(!(caps & PILOT_UI_CAP_RID_OVERRIDE)); /* no TextSprite on host */
-#ifdef PILOT_A7C2_TABLE_CORRECTION
+    /* No TextSprite hook owned by this backend in either opt-in build. */
+    assert(!(caps & PILOT_UI_CAP_RID_OVERRIDE));
+    assert(!(caps & PILOT_UI_CAP_LV_TEXT));
+    assert(!(caps & PILOT_UI_CAP_DETAIL_PAGE));
+#if defined(PILOT_A7C2_RUNTIME_CACHE)
+    assert(caps & PILOT_UI_CAP_MENU_ENTRY);
+    assert(caps & PILOT_UI_CAP_MODULE_LIST);
+    assert(g_phase_mask & (1u << 6));
+    assert(!(caps & PILOT_UI_CAP_LAYOUT_BIND));
+#elif defined(PILOT_A7C2_TABLE_CORRECTION)
     assert(caps & PILOT_UI_CAP_LAYOUT_BIND);
     /* Identity clones: no layout RID rewriting without the explicit bind
      * switch, otherwise native detail-page rows lose their text. */
     assert(!(g_phase_mask & (1u << 2)));
-#endif
-    /* No menu entry, no visible detail page and no module list: those bits
-     * must stay clear until a qemu run proves the page is presented. */
     assert(!(caps & PILOT_UI_CAP_MENU_ENTRY));
-    assert(!(caps & PILOT_UI_CAP_DETAIL_PAGE));
     assert(!(caps & PILOT_UI_CAP_MODULE_LIST));
-    assert(!(caps & PILOT_UI_CAP_LV_TEXT));
+#else
+    assert(!(caps & PILOT_UI_CAP_MENU_ENTRY));
+    assert(!(caps & PILOT_UI_CAP_MODULE_LIST));
+#endif
     assert(strcmp(pilot_ui_get_model_v1(), "a7c2") == 0);
     printf("PASS: capability bitmap 0x%08x is honest\n", caps);
 
@@ -279,6 +339,24 @@ int main(void)
 
     /* restore for a clean second run */
     put_u64(g_fake_base + page->slot, g_fake_base + page->expected);
+
+#ifdef PILOT_A7C2_RUNTIME_CACHE
+    /* --- 6. backend install failure must not advertise a menu entry --- */
+    reset_backend();
+    g_stub_install_rc = -3;
+    g_api = &api;
+    g_appfw_base = g_fake_base;
+    st = install_menu_ui();
+    assert(st == PILOT_STATUS_OK);           /* other services stay usable */
+    assert(!(g_installed_caps & PILOT_UI_CAP_MENU_ENTRY));
+    assert(!(g_phase_mask & (1u << 6)));
+    /* open_screen hook was rolled back: 1 write + 1 restore. */
+    assert(g_patch_calls == 2);
+    uintptr_t restored = 0;
+    assert(read_slot(A7C2_GOT_OPEN_SCREEN, &restored) == PILOT_STATUS_OK);
+    assert(restored == g_fake_base + A7C2_OPEN_SCREEN_OFF);
+    printf("PASS: failed backend install rolls back and clears MENU_ENTRY\n");
+#endif
 
     printf("ALL A7C2 BACKEND HOST CHECKS PASSED\n");
     for (size_t i = 0; i < g_region_count; ++i)
