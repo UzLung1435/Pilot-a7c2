@@ -35,8 +35,8 @@
       "camera": "Sony ILCE-7CM2 (A7C II)",
       "firmware": "2.01",
       "build_macro": "PILOT_MODEL_A7C2",
-      "dso_soname": "pilot_a7c2.so",
-      "dso_path": "/usr/lib/pilot_a7c2.so",
+      "dso_soname": "pilot.so",
+      "dso_path": "/usr/lib/pilot.so",
       "boot_trace_path": "/tmp_wbshd/pilot-a7c2-boot.bin",
       "marker_symbol": "pilot_a7c2_v1_marker",
       "mount_callback_symbol": "pilot_a7c2_v1_on_mount",
@@ -44,13 +44,34 @@
       "module_model_symbol": "pilot_module_model_a7c2",
       "flash_header": "A7C2PILOTFLASH\n",
       "island_strings": {
-        "0x400": "/usr/lib/pilot_a7c2.so",
+        "0x400": "/usr/lib/pilot.so",
         "0x420": "pilot_a7c2_v1_marker",
         "0x440": "pilot_a7c2_v1_on_mount",
         "0x460": "/tmp_wbshd/pilot-a7c2-boot.bin",
         "0x490": "dlerror"
       },
       "note": "Ported build. All bootstrap names are a7c2-specific; an a6700 pilot.so or module is rejected before it can be installed or loaded."
+    },
+    "fx30": {
+      "camera": "Sony ILME-FX30",
+      "firmware": "6.01",
+      "build_macro": "PILOT_MODEL_FX30",
+      "dso_soname": "pilot_fx30.so",
+      "dso_path": "/usr/lib/pilot_fx30.so",
+      "boot_trace_path": "/tmp_wbshd/pilot-fx30-boot.bin",
+      "marker_symbol": "pilot_fx30_v1_marker",
+      "mount_callback_symbol": "pilot_fx30_v1_on_mount",
+      "get_api_symbol": "pilot_fx30_get_api",
+      "module_model_symbol": "pilot_module_model_fx30",
+      "flash_header": "FX30PILOTFLASH\n",
+      "island_strings": {
+        "0x400": "/usr/lib/pilot_fx30.so",
+        "0x420": "pilot_fx30_v1_marker",
+        "0x440": "pilot_fx30_v1_on_mount",
+        "0x460": "/tmp_wbshd/pilot-fx30-boot.bin",
+        "0x490": "dlerror"
+      },
+      "note": "Ported build for Sony ILME-FX30. Bootstrap names are fx30-specific; foreign DSOs or modules are rejected."
     }
   }
 }

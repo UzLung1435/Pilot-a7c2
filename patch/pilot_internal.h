@@ -7,7 +7,9 @@
 #include <stdint.h>
 #include <sys/types.h>
 
-#define PILOT_MODULE_MAX_COUNT 16u
+#define PILOT_MODULE_CATALOG_MAX 64u
+#define PILOT_MODULE_ACTIVE_MAX 32u
+#define PILOT_MODULE_MAX_COUNT PILOT_MODULE_ACTIVE_MAX
 
 typedef int (*pilot_mkdir_fn)(const char *path);
 typedef int (*pilot_write_file_fn)(const char *path,
@@ -75,7 +77,7 @@ struct pilot_runtime {
     pilot_write_file_fn write_file;
     struct pilot_fsys_api fsys;
     pthread_mutex_t log_lock;
-    void *module_handles[16];
+    void *module_handles[PILOT_MODULE_ACTIVE_MAX];
     size_t module_count;
 };
 

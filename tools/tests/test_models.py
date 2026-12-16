@@ -15,8 +15,8 @@ from tools.pilot_tool import models
 class ModelRegistryTests(unittest.TestCase):
     def test_c_header_matches_registry(self):
         result = models.verify_c_header()
-        self.assertEqual(result["models"], ["a6700", "a7c2"])
-        self.assertGreaterEqual(result["checked_definitions"], 26)
+        self.assertEqual(result["models"], ["a6700", "a7c2", "fx30"])
+        self.assertGreaterEqual(result["checked_definitions"], 39)
 
     def test_c_header_drift_is_detected(self):
         header = (ROOT / "patch" / "pilot_model.h").read_text(encoding="utf-8")
@@ -33,13 +33,13 @@ class ModelRegistryTests(unittest.TestCase):
         for model_id in models.model_ids():
             block = models.runtime_block(model_id)
             self.assertEqual(block["model_id"], model_id)
-            self.assertEqual(len(block["foreign_model_ids"]), 1)
+            self.assertEqual(len(block["foreign_model_ids"]), len(models.model_ids()) - 1)
             self.assertNotIn(model_id, block["foreign_model_ids"])
-            self.assertEqual(len(block["foreign_marker_symbols"]), 1)
+            self.assertEqual(len(block["foreign_marker_symbols"]), len(models.model_ids()) - 1)
         self.assertEqual(models.runtime_block("a6700")["dso_path"],
                          "/usr/lib/pilot.so")
         self.assertEqual(models.runtime_block("a7c2")["dso_path"],
-                         "/usr/lib/pilot_a7c2.so")
+                         "/usr/lib/pilot.so")
 
     def test_a7c2_patch_map_runtime_and_island_match_registry(self):
         patch_map = json.loads((ROOT / "patch.a7c2.json").read_text(encoding="utf-8"))

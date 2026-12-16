@@ -1,3 +1,9 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Himpq and Pilot contributors
+ * SPDX-License-Identifier: GPL-3.0-only
+ * Pilot: https://github.com/Himpq/Pilot
+ * Research: https://github.com/Himpq/FireHydrant (see Pilot NOTICE.md)
+ */
 osal_msg_size    = 0x00BCFE2F;
 orig_nonzero_cmd = 0x004A7E57;
 orig_zero_cmd    = 0x004A7E5F;

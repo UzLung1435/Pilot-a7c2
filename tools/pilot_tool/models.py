@@ -94,8 +94,6 @@ def runtime_block(model_id: str, path: Path | None = None) -> dict:
     config = data["models"][model_id]
     block = {"model_id": model_id, **{k: v for k, v in config.items()
                                       if k not in ("note", "island_strings", "build_macro")}}
-    # The flash utility must be able to reject a wrong-body DSO without
-    # reading this registry, so embed the foreign identities in the map.
     block["foreign_model_ids"] = [k for k in data["models"] if k != model_id]
     block["foreign_marker_symbols"] = [
         other["marker_symbol"] for key, other in data["models"].items()
@@ -107,8 +105,6 @@ def verify_c_header(root: Path | None = None, path: Path | None = None) -> dict:
     """Check that patch/pilot_model.h exposes every registry value and symbol."""
     root = root or ROOT
     header_text = (root / "patch" / "pilot_model.h").read_text(encoding="utf-8")
-    # Each macro is defined once per model branch; collect every value so both
-    # branches can be checked instead of only the last one.
     defines: dict[str, set[str]] = {}
     for name, value in re.findall(r'^\s*#define\s+([A-Z][A-Z0-9_]*)\s+"([^"\n]*)"\s*$',
                                   header_text, re.MULTILINE):

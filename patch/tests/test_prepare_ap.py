@@ -41,6 +41,21 @@ class PrepareTests(unittest.TestCase):
             self.assertEqual((out / "appFw.before.so").read_bytes(), self.image)
             self.assertEqual((out / "patch.bin").read_bytes(), prepare_ap.plan_from_config(plan))
 
+    def test_a7c2_stock_map_encodes_with_upstream_ap_plan_format(self):
+        path = ROOT / "targets/a7c2/patch.json"
+        config = json.loads(path.read_text(encoding="utf-8"))
+        target = config["target"]
+        self.assertEqual((target["model"], target["firmware"]),
+                         ("Sony ILCE-7CM2 (A7C II)", "2.01"))
+        plan = prepare_ap.plan_from_config(config)
+        self.assertTrue(plan.startswith(b"PILOTAP1"))
+        island = next(p for p in config["patches"]
+                      if p["id"] == "post_fsys_mount_dlopen_island")
+        payload = bytes.fromhex(island["target_bytes"])
+        for value in (b"/usr/lib/pilot.so", b"pilot_a7c2_v1_marker",
+                      b"pilot_a7c2_v1_on_mount"):
+            self.assertIn(value + b"\x00", payload)
+
     def test_overlapping_windows_are_rejected(self):
         self.config["patches"][1]["file_offset"] = "0x20"
         with tempfile.TemporaryDirectory() as temp:

@@ -37,17 +37,18 @@ def parser():
     deploy.add_argument("--card", required=True, type=Path)
     deploy.add_argument("--sha256", required=True)
     deploy.add_argument("--backup-dir", required=True, type=Path)
-    deploy.add_argument("--model", help="required model identity of the module (see models.json)")
     logs = commands.add_parser("logs", help="export Pilot logs from an explicitly selected card")
     logs.add_argument("--card", required=True, type=Path)
     logs.add_argument("--out", required=True, type=Path)
     flash = commands.add_parser("flash", help="call on_camera.py with external local inputs")
-    flash.add_argument("action", choices=("check", "install", "restore", "update-pilot", "clean", "prepare-ap", "cp-check", "cp-install", "cp-restore", "cp-clean"))
+    flash.add_argument("action", choices=("check", "writer-check", "install", "restore", "update-pilot", "clear-wbi", "restore-wbi", "purge", "full-uninstall", "clean", "clean-foreign", "prepare-ap", "cp-check", "cp-install", "cp-restore",
+                                          "cp-writer-check", "cp-repair-restore", "cp-clean", "cp-clean-foreign"))
     flash.add_argument("--map", dest="map_path", type=Path)
     flash.add_argument("--transport-root", type=Path)
     flash.add_argument("--state-dir", type=Path)
     flash.add_argument("--writer", type=Path)
     flash.add_argument("--pilot", type=Path)
+    flash.add_argument("--wbi-backup", type=Path)
     flash.add_argument("--output-dir", type=Path)
     flash.add_argument("--yes", action="store_true")
     flash.add_argument("--force", action="store_true")
@@ -76,15 +77,12 @@ def main(argv=None):
                     stream.write(source)
                 result = {"source": str(args.out)}
         elif args.command == "modules":
-            if args.action == "list":
-                result = list_modules(args.card)
-            else:
-                result = deploy_module(args.module, args.card, args.sha256,
-                                       args.backup_dir, args.model)
+            result = list_modules(args.card) if args.action == "list" else deploy_module(args.module, args.card, args.sha256, args.backup_dir)
         elif args.command == "logs":
             result = export_logs(args.card, args.out)
         else:
-            writing = args.action in ("install", "restore", "update-pilot", "cp-install", "cp-restore", "cp-clean")
+            writing = args.action in ("install", "restore", "update-pilot", "clear-wbi", "restore-wbi", "purge", "full-uninstall", "clean-foreign", "cp-install", "cp-restore",
+                                      "cp-repair-restore", "cp-clean-foreign")
             if writing and not args.yes:
                 raise ValueError("flash writes require --yes")
             script = Path(__file__).resolve().parents[2] / "patch/on_camera.py"
@@ -92,9 +90,9 @@ def main(argv=None):
             for option, value in (("--map", args.map_path), ("--transport-root", args.transport_root), ("--state-dir", args.state_dir)):
                 if value is not None:
                     command.extend([option, str(value)])
-            for name in ("writer", "pilot"):
+            for name in ("writer", "pilot", "wbi_backup"):
                 if getattr(args, name) is not None:
-                    command.extend(["--" + name, str(getattr(args, name))])
+                    command.extend(["--" + name.replace("_", "-"), str(getattr(args, name))])
             for option, value in (("--output-dir", args.output_dir),):
                 if value is not None:
                     command.extend([option, str(value)])

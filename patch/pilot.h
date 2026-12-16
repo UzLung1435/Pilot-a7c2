@@ -1,30 +1,28 @@
 #ifndef PILOT_H
 #define PILOT_H
 
+#include "pilot_model.h"
+
 #include <stddef.h>
 #include <stdint.h>
-
-/* Every build has one model identity; see patch/pilot_model.h and models.json. */
-#include "pilot_model.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 #define PILOT_ABI_VERSION 2u
-#define PILOT_VERSION_STRING "Pilot v0.2.0"
+/* Release builds pass -DPILOT_VERSION_STRING=... (patch/build_pilot_dso.sh derives
+ * it from the nearest release tag); the literal is only the fallback for a
+ * standalone compile of this tree. */
+#ifndef PILOT_VERSION_STRING
+#define PILOT_VERSION_STRING "Pilot v0.2.2"
+#endif
 #define PILOT_MODULE_INIT_SYMBOL "pilot_module_init"
 #define PILOT_MODULE_FILE_TRANSFER_MAX (1024u * 1024u)
 #define PILOT_CP_MEM_TRANSFER_MAX 4096u
 
-/* Card-side module manifest inside /pilot/, same name as Himpq-Pilot
- * upstream: modules.json.  A previous a7c2 port assumed Fsys refused .json
- * (0x80000041); real-hardware testing showed .json reads work, so that
- * constraint is gone and the upstream file name is used again. */
+/* A7 C II fork additions used by the Live View menu and the a7c2 modules. */
 #define PILOT_MANIFEST_NAME "modules.json"
-
-/* Optional per-module configuration under /pilot/modules/<stem>/.  Upstream
- * modules use config.txt (not JSON), so the name stays as-is. */
 #define PILOT_MODULE_CONFIG_NAME "config.txt"
 
 typedef int32_t PilotStatus;
@@ -103,6 +101,18 @@ typedef void (*PilotCpMemCallback)(PilotStatus status, void *user_data);
  *   thread without blocking the caller, and invoke callback(status, user_data).
  *   Callers must ensure user_data outlives the callback (static/global/heap).
  */
+typedef enum {
+    PILOT_CP_UIPC_READY_V3 = 0,
+    PILOT_CP_UIPC_READY_V4 = 1,
+    PILOT_CP_UIPC_DISABLED = -1,
+    PILOT_CP_UIPC_NO_OSAL = -2,
+    PILOT_CP_UIPC_ALLOC_FAILED = -3,
+    PILOT_CP_UIPC_SEND_FAILED = -4,
+    PILOT_CP_UIPC_ACK_TIMEOUT = -5,
+    PILOT_CP_UIPC_BAD_REPLY = -6,
+    PILOT_CP_UIPC_API_MISSING = -7
+} PilotCpUipcProbeResult;
+
 struct PilotCpMemApi {
     uint32_t struct_size;
     uint32_t reserved;
@@ -123,6 +133,8 @@ struct PilotCpMemApi {
                                size_t length,
                                PilotCpMemCallback callback,
                                void *user_data);
+    /* Optional, presence is indicated by struct_size. Does not modify the CP patch target. */
+    PilotCpUipcProbeResult (*probe_uipc)(void);
 };
 
 typedef struct PilotApi {
@@ -146,7 +158,7 @@ typedef struct PilotApi {
                                   char *buffer,
                                   size_t capacity);
     /* Module-bound namespaces. file and mlog point to persistent tables
-     * scoped to the module filename stem from PILOT_MANIFEST_NAME. */
+     * scoped to the module filename stem from modules.json. */
     const PilotFileApi *file;
     const PilotLogApi *log;
     const PilotModuleLogApi *mlog;
@@ -156,13 +168,9 @@ typedef struct PilotApi {
 
 typedef PilotStatus (*PilotModuleInit)(const PilotApi *api);
 
-/* The framework bootstrap exports are model-specific.  A module usually does
- * not call this directly: pilot_module_init() receives the API table. */
 const PilotApi *PILOT_GET_API_FN(void);
 
-/* Every SD-card module must declare its model tag.  pilot_load_modules()
- * dlsym()s PILOT_MODULE_MODEL_SYMBOL and refuses a module that was built for
- * another body (or carries no tag at all), before calling its init function.
+/* Optional module model tag for cross-body isolation checks.
  * Compile the module with the same PILOT_MODEL_* macro as the framework. */
 #define PILOT_DECLARE_MODULE_MODEL() \
     __attribute__((visibility("default"), used)) \

@@ -14,7 +14,7 @@ struct pilot_api_module_context {
 };
 
 static pthread_mutex_t module_api_lock = PTHREAD_MUTEX_INITIALIZER;
-static struct pilot_api_module_context module_api_contexts[PILOT_MODULE_MAX_COUNT];
+static struct pilot_api_module_context module_api_contexts[PILOT_MODULE_ACTIVE_MAX];
 
 static PilotStatus api_log_write(const char *message, size_t length)
 {
@@ -113,7 +113,7 @@ PilotStatus pilot_api_for_module(const char *module_name,
 
     pthread_mutex_lock(&module_api_lock);
     struct pilot_api_module_context *free_context = 0;
-    for (size_t i = 0; i < PILOT_MODULE_MAX_COUNT; ++i) {
+    for (size_t i = 0; i < PILOT_MODULE_ACTIVE_MAX; ++i) {
         struct pilot_api_module_context *context = &module_api_contexts[i];
         if (context->active && strcmp(context->module_name, module_name) == 0) {
             *api_out = &context->api;

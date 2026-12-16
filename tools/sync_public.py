@@ -17,15 +17,15 @@ def sync(destination: Path, write=False):
     files = json.loads((source / "tools/public-files.json").read_text(encoding="utf-8"))
     if not isinstance(files, list) or len(files) != len(set(files)):
         raise ValueError("invalid public source list")
-    # Public sources normally live under tools/; a short allowlist covers the
-    # standalone camera-side entry point and the model registry that both
-    # deploy.py and on_camera.py rely on.
-    allowed_other = {"patch/on_camera.py", "patch/on_camera_config.py",
-                     "patch/tests/test_on_camera_offline.py", "models.json"}
+    allowed_patch = {"patch/on_camera.py", "patch/on_camera_config.py", "patch/cp_flash.py",
+                     "patch/tests/test_cp_flash.py",
+                     "patch/tests/test_on_camera_offline.py",
+                     "patch/tests/test_on_camera_hardening.py",
+                     "models.json"}
     changes = []
     for relative in files:
         path = Path(relative)
-        if path.is_absolute() or ".." in path.parts or "\\" in relative or not (relative.startswith("tools/") or relative in allowed_other):
+        if path.is_absolute() or ".." in path.parts or "\\" in relative or not (relative.startswith("tools/") or relative in allowed_patch):
             raise ValueError(f"not a public tool source path: {relative}")
         if path.suffix not in {".py", ".c", ".h", ".md", ".json"}:
             raise ValueError(f"not a source file: {relative}")

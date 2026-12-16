@@ -1,0 +1,8 @@
+﻿{
+    "version":  "0.1.2",
+    "release_tag":  "gui-v0.1.2",
+    "download_url":  "https://github.com/Himpq/Pilot/releases/download/gui-v0.1.2/PilotManager-win64.zip",
+    "sha256":  "c61e4bafcaf273f11ee7dc87c1c2f4567ce3a307a501081928bff3dc6f119b18",
+    "size_bytes":  20877110,
+    "notes":  "新增滤镜市场（支持远端目录与预设滤镜下载、可拖拽分屏对比与放大预览、一键安装到 SD 卡）及社区模块 Release 附图展示。"
+}

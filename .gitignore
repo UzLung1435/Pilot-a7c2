@@ -6,5 +6,14 @@ __pycache__/
 /patch.json
 /local/
 /private/
+
+# Pilot Manager GUI build artifacts
+gui/node_modules/
+gui/dist/
+gui/dist-portable/
+gui/.cache/
+gui/src-tauri/target/
+
+# A7 C II fork local research/build helpers
 /modules/menu_ui/ida_tools/*
 /ap-*/

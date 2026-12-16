@@ -1,0 +1,182 @@
+{
+  "version": 1,
+  "filters": [
+    {
+      "id": "bw-film",
+      "name": "BW-Film",
+      "author": "Himpq",
+      "devices": [
+        "a6700"
+      ],
+      "tags": [
+        "monochrome",
+        "film"
+      ],
+      "preview": "bw-film/preview.jpg",
+      "files": {
+        "unit01": "bw-film/u01.bin"
+      },
+      "sha256": {
+        "unit01": "f5a5fd42d16a20302798ef6ed309979b43003d2320d9f0e8ea9831a92759fb4b"
+      },
+      "description": "High-acutance monochrome Creative Look (zero chroma gain in unit01 + film gamma).",
+      "i18n": {
+        "zh-CN": {
+          "name": "黑白胶片 (BW-Film)",
+          "description": "高反差黑白胶片风格（清空 unit01 色度增益，保留胶片伽马过渡）。"
+        }
+      }
+    },
+    {
+      "id": "provia",
+      "name": "Provia",
+      "author": "Mehanna98 (Wildcard GPL-3.0)",
+      "devices": [
+        "a6700"
+      ],
+      "tags": [
+        "film",
+        "standard"
+      ],
+      "preview": "provia/preview.jpg",
+      "files": {
+        "unit01": "provia/u01.bin",
+        "unit0d": "provia/u0d.bin",
+        "gamma": "provia/gamma.bin"
+      },
+      "sha256": {
+        "unit01": "97f2aa237efbd5af38d00621aa0bc632599729a2f89225f538cb786aa72f4d99",
+        "unit0d": "b2c051e7868dabf2d6c77507fcf4c25dc683a7f615687b1cc306c25eecb11750",
+        "gamma": "f78b7c60e72bc2b8661dd277f0839e1f1ae64507d41ee5ce0dc8648137da2670"
+      },
+      "description": "Balanced everyday slide film look with natural skin tones and crisp contrast.",
+      "i18n": {
+        "zh-CN": {
+          "name": "Provia",
+          "description": "经典均衡反转片风格，色彩自然、层次通透。"
+        }
+      }
+    },
+    {
+      "id": "velvia",
+      "name": "Velvia",
+      "author": "Mehanna98 (Wildcard GPL-3.0)",
+      "devices": [
+        "a6700"
+      ],
+      "tags": [
+        "film",
+        "vivid"
+      ],
+      "preview": "velvia/preview.jpg",
+      "files": {
+        "unit01": "velvia/u01.bin",
+        "unit0d": "velvia/u0d.bin",
+        "gamma": "velvia/gamma.bin"
+      },
+      "sha256": {
+        "unit01": "c3e58be0e3dae100819b3de89d2f7d07084fb08a93c3240dfb757ca6e5d8cbc7",
+        "unit0d": "bdfb7ef050f9797d30bce9adde11bef7e80e1977ca59479caf93f4cdd293aeee",
+        "gamma": "ab317e60297b59ec5e1dcc354a01dbc0b8a24efe2bc3c3286a2092803d7e4a57"
+      },
+      "description": "Vivid landscape slide film look with rich greens, blues, and punchy contrast.",
+      "i18n": {
+        "zh-CN": {
+          "name": "Velvia",
+          "description": "高饱和风光反转片风格，蓝绿通透、反差明快。"
+        }
+      }
+    },
+    {
+      "id": "classic-neg",
+      "name": "Classic Neg.",
+      "author": "Mehanna98 (Wildcard GPL-3.0)",
+      "devices": [
+        "a6700"
+      ],
+      "tags": [
+        "film",
+        "street"
+      ],
+      "preview": "classic-neg/preview.jpg",
+      "files": {
+        "unit01": "classic-neg/u01.bin",
+        "unit0d": "classic-neg/u0d.bin",
+        "gamma": "classic-neg/gamma.bin"
+      },
+      "sha256": {
+        "unit01": "6fabde6ab741d2da31d9050587d4393ba21e98c41ce6626c20806b2b4253c603",
+        "unit0d": "d0c7d99f66d0cbb730476101b47358350b89cc0f7ea29e629c90a2377b298cbb",
+        "gamma": "9e21e144eb7c7eaefe9d63a8195b153e7a357017aa7e4982bef6db244b1706fb"
+      },
+      "description": "Street film look with teal-tinted shadows, warm skin, and nostalgic contrast.",
+      "i18n": {
+        "zh-CN": {
+          "name": "Classic Neg.",
+          "description": "经典负片街拍风格，青调暗部与温暖肤色、复古反差。"
+        }
+      }
+    },
+    {
+      "id": "classic-chrome",
+      "name": "Classic Chrome",
+      "author": "Mehanna98 (Wildcard GPL-3.0)",
+      "devices": [
+        "a6700"
+      ],
+      "tags": [
+        "film",
+        "documentary"
+      ],
+      "preview": "classic-chrome/preview.jpg",
+      "files": {
+        "unit01": "classic-chrome/u01.bin",
+        "unit0d": "classic-chrome/u0d.bin",
+        "gamma": "classic-chrome/gamma.bin"
+      },
+      "sha256": {
+        "unit01": "b477dc2325965e17722473f8cd789b886b8b22fe84665fa09d7b1379c2d9e7eb",
+        "unit0d": "8ecc60b22214d87b22e6b04eb2230b8f8e345f574b8fce761b266c6afe016775",
+        "gamma": "6f59e04db31f953c78436274500c4cabfbf7b6a2fad9df8652c91798b79aa7d0"
+      },
+      "description": "Muted documentary film look with restrained saturation and deep shadow roll-off.",
+      "i18n": {
+        "zh-CN": {
+          "name": "Classic Chrome",
+          "description": "纪实风格，克制低饱和与沉稳暗部过渡。"
+        }
+      }
+    },
+    {
+      "id": "eterna",
+      "name": "Eterna",
+      "author": "Mehanna98 (Wildcard GPL-3.0)",
+      "devices": [
+        "a6700"
+      ],
+      "tags": [
+        "cinema",
+        "soft"
+      ],
+      "preview": "eterna/preview.jpg",
+      "files": {
+        "unit01": "eterna/u01.bin",
+        "unit0d": "eterna/u0d.bin",
+        "gamma": "eterna/gamma.bin"
+      },
+      "sha256": {
+        "unit01": "4ee43d0ea176d1d6fd3733490d1fc169803f7708400f8cfb91dc1c4aa7f75140",
+        "unit0d": "1c68ef730a2156448753df163facbfa311e0a0b569d5ad1cd5683111ff9d32e4",
+        "gamma": "d8b4cf1b578d416da2cbc1908b2e74b98dcd6c3bbb2adf3c9a269234044dd8ab"
+      },
+      "description": "Wide-latitude cinema film look with gentle contrast and soft highlight roll-off.",
+      "i18n": {
+        "zh-CN": {
+          "name": "Eterna",
+          "description": "电影胶片风格，柔和反差与宽容度高光过渡。"
+        }
+      }
+    }
+  ],
+  "basePreview": "base.jpg"
+}
