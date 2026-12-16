@@ -262,7 +262,7 @@ static void rollback_publications(void)
 }
 
 /* ------------------------------------------------------------------ */
-/* Manifest parsing (Pilot uses modules.txt with JSON content)         */
+/* Manifest parsing (Pilot uses modules.json, same as upstream)         */
 /* ------------------------------------------------------------------ */
 
 static int read_pilot_file(const char *path, char *buf, size_t cap)
@@ -373,10 +373,11 @@ static void load_manifest(void)
     char path[64];
     char buf[2048];
     ensure_drive_letter();
-    (void)snprintf(path, sizeof(path), "%c:/pilot/modules.txt",
+    (void)snprintf(path, sizeof(path), "%c:/pilot/modules.json",
                    g_drive_letter);
     if (!read_pilot_file(path, buf, sizeof(buf))) {
-        (void)snprintf(path, sizeof(path), "%c:/pilot/modules.json",
+        /* Legacy name from the short-lived modules.txt port. */
+        (void)snprintf(path, sizeof(path), "%c:/pilot/modules.txt",
                        g_drive_letter);
         if (!read_pilot_file(path, buf, sizeof(buf))) {
             add_module_name("pilot_menu_ui.so", sizeof("pilot_menu_ui.so") - 1u);

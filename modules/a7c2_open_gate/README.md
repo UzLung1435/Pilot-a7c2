@@ -69,7 +69,7 @@ PC 工具（`open_gate_apply_c2.py`）一步一个 level；本模块在开机时
 ## 安装
 
 1. 构建 `pilot_a7c2_open_gate.so`（见下）并放到 SD 卡 `/pilot/`。
-2. 在 `/pilot/modules.txt` 的 `modules` 数组里加入 `pilot_a7c2_open_gate.so`，
+2. 在 `/pilot/modules.json` 的 `modules` 数组里加入 `pilot_a7c2_open_gate.so`，
 
    ```json
    {
@@ -207,5 +207,5 @@ host 测试用普通内存模拟 CP、`av-cam.bin`、`libmpr.so` 和 appFw.so，
 ## 停用
 
 - 临时：`config.txt` 里 `"mode": "off"`，重开相机。
-- 永久：从 `/pilot/modules.txt` 移除 `pilot_a7c2_open_gate.so`，冷启动。
+- 永久：从 `/pilot/modules.json` 移除 `pilot_a7c2_open_gate.so`，冷启动。
 - 任何异常：取出电池 10 秒。**不要**在应用状态下切换格式/帧率/裁切模式。

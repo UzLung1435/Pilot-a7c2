@@ -61,7 +61,7 @@ python tools/pilot.py logs --card D:/ --out F:/PilotLocal/logs/session-1
 
 部署检查模块 SHA-256、ELF64 AArch64 和现有清单，先将原模块和清单备份到卡外目录。
 更新模块时保留原有加载顺序，再回读模块并原子替换清单。
-清单文件名是 `/pilot/modules.txt`（内容仍是 JSON）：相机 Fsys 会拒绝打开 `.json`。
+清单文件名是 `/pilot/modules.json`（与 Himpq-Pilot 上游一致）。
 日志导出只复制 Pilot 主日志及清单模块对应的 `module.log`。
 
 ## 相机刷写入口

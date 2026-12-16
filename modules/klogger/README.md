@@ -65,7 +65,7 @@ bash modules/klogger/build.sh
 ## 部署
 
 1. `klogger.so` 放 SD 卡 `/pilot/`；
-2. `/pilot/modules.txt` 加 `"klogger.so"`；
+2. `/pilot/modules.json` 加 `"klogger.so"`；
 3. 可选：`config.example.txt` 复制为 `/pilot/modules/klogger/config.txt` 并按需改；
 4. 开机后看 `/pilot/modules/klogger/module.log` 与各子目录文件。
 

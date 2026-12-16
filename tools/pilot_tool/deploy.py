@@ -14,14 +14,13 @@ from typing import Any
 
 from .models import model_ids, module_model_symbol
 
+_MODEL_TAG = re.compile(rb"pilot_module_model_([a-z][a-z0-9_]{0,15})\x00")
+
 _NAME = re.compile(r"^[A-Za-z0-9_.-]{1,64}\.so$")
 _LOGS = ("log.txt",)
-_MODEL_TAG = re.compile(rb"pilot_module_model_([a-z][a-z0-9_]{0,15})\x00")
-# The camera Fsys validates extensions and rejects .json opens with 0x80000041,
-# so the manifest carries JSON content under a .txt name.  cards written by
-# older tool versions still have modules.json and are migrated on next deploy.
-_MANIFEST = "modules.txt"
-_LEGACY_MANIFESTS = ("modules.json",)
+_CATALOG_MAX = 64
+_ACTIVE_MAX = 32
+_MANIFEST_MAX_BYTES = 8191
 
 
 def _no_symlink(path: Path, *, allow_missing: bool = False) -> None:
@@ -52,35 +51,55 @@ def _module_name(name: str) -> bool:
     return bool(len(name) <= 64 and _NAME.fullmatch(name) and not name.startswith(".") and ".." not in name and "/" not in name and "\\" not in name)
 
 
-def _manifest_file(card: Path, *, optional: bool) -> Path:
-    """Return the card manifest path, preferring the Fsys-safe .txt name.
-
-    A card may still carry the legacy modules.json; it is read so the next
-    deploy migrates the contents instead of dropping the existing module list.
-    """
-    for name in (_MANIFEST, *_LEGACY_MANIFESTS):
-        path = _safe_card_file(card, f"pilot/{name}", optional=True)
-        if path.exists():
-            return path
-    return _safe_card_file(card, f"pilot/{_MANIFEST}", optional=optional)
-
-
-def _read_manifest(path: Path) -> list[str]:
+def _read_manifest_entries(path: Path) -> tuple[dict[str, bool], str]:
     if not path.exists():
-        return []
+        return {}, "array"
     try:
-        raw = path.read_text(encoding="utf-8")
+        raw_bytes = path.read_bytes()
+        if len(raw_bytes) > _MANIFEST_MAX_BYTES:
+            raise ValueError(f"manifest exceeds {_MANIFEST_MAX_BYTES} bytes: {path}")
+        raw = raw_bytes.decode("utf-8")
         data = json.loads(raw)
     except (UnicodeError, json.JSONDecodeError) as exc:
         raise ValueError(f"invalid UTF-8 JSON manifest: {path}") from exc
-    # Match the loader's deliberately strict grammar: exactly one object key,
-    # a modules array, and no unrecognized fields or trailing JSON values.
-    if not isinstance(data, dict) or set(data) != {"modules"} or not isinstance(data["modules"], list):
-        raise ValueError("manifest must contain only a modules array")
-    names = data["modules"]
-    if len(names) > 16 or any(not isinstance(n, str) or not _module_name(n) for n in names):
-        raise ValueError("manifest modules must be valid .so names, at most 16")
-    return names
+    # Match the loader's strict grammar: exactly one object key ("modules"),
+    # either an array of .so names or a {name: bool} map.
+    if not isinstance(data, dict) or set(data) != {"modules"}:
+        raise ValueError("manifest must contain only a modules key")
+    modules_val = data["modules"]
+    if isinstance(modules_val, list):
+        entries: dict[str, bool] = {}
+        if len(modules_val) > _ACTIVE_MAX:
+            raise ValueError(f"manifest modules array exceeds {_ACTIVE_MAX} active modules")
+        for n in modules_val:
+            if not isinstance(n, str) or not _module_name(n):
+                raise ValueError("manifest modules must be valid .so names")
+            if n in entries:
+                raise ValueError(f"duplicate module in manifest: {n}")
+            entries[n] = True
+        return entries, "array"
+    if isinstance(modules_val, dict):
+        entries = {}
+        if len(modules_val) > _CATALOG_MAX:
+            raise ValueError(f"manifest exceeds {_CATALOG_MAX} catalog modules")
+        enabled_count = 0
+        for name, enabled in modules_val.items():
+            if not isinstance(name, str) or not _module_name(name):
+                raise ValueError("manifest module keys must be valid .so names")
+            if not isinstance(enabled, bool):
+                raise ValueError("manifest module map values must be booleans")
+            entries[name] = enabled
+            if enabled:
+                enabled_count += 1
+        if enabled_count > _ACTIVE_MAX:
+            raise ValueError(f"manifest exceeds {_ACTIVE_MAX} enabled modules")
+        return entries, "map"
+    raise ValueError("manifest modules must be an array or boolean map")
+
+
+def _read_manifest(path: Path) -> list[str]:
+    entries, _ = _read_manifest_entries(path)
+    return list(entries.keys())
 
 
 def _sha256(path: Path) -> str:
@@ -155,8 +174,8 @@ def _backup_dir(base: Path, card: Path) -> Path:
     raise FileExistsError("could not allocate a unique backup directory")
 
 
-def deploy_module(module: Path, card: Path, expected_sha256: str,
-                  backup_dir: Path, model: str | None = None) -> dict[str, Any]:
+def deploy_module(module: Path, card: Path, expected_sha256: str, backup_dir: Path,
+                  model: str | None = None) -> dict[str, Any]:
     """Validate, back up and install one public module on an explicitly named card root.
 
     Pass ``model`` to enforce the body identity: the module must export exactly
@@ -171,27 +190,40 @@ def deploy_module(module: Path, card: Path, expected_sha256: str,
     _no_symlink(pilot, allow_missing=True)
     if pilot.exists() and not pilot.is_dir():
         raise ValueError("/pilot must be a directory")
-    manifest = _manifest_file(card, optional=True)
+    manifest = _safe_card_file(card, "pilot/modules.json", optional=True)
     target = _safe_card_file(card, f"pilot/{module.name}", optional=True)
-    names = _read_manifest(manifest)
-    merged = list(dict.fromkeys(names))
-    if module.name not in merged:
-        merged.append(module.name)
-    if len(merged) > 16:
-        raise ValueError("manifest would exceed 16 modules")
+    entries, fmt = _read_manifest_entries(manifest)
+    if module.name not in entries:
+        entries[module.name] = True
+    if len(entries) > _CATALOG_MAX:
+        raise ValueError(f"manifest would exceed {_CATALOG_MAX} catalog modules")
+    enabled_count = sum(1 for v in entries.values() if v)
+    if enabled_count > _ACTIVE_MAX:
+        raise ValueError(f"manifest would exceed {_ACTIVE_MAX} enabled modules")
+    total = 0
+    for name, enabled in entries.items():
+        if not enabled:
+            continue
+        source = module if name == module.name else _safe_card_file(card, f"pilot/{name}")
+        size = source.stat().st_size
+        if not 0 < size <= 2 * 1024 * 1024:
+            raise ValueError(f"{name} is empty or exceeds 2 MiB")
+        total += size
+    if total > 8 * 1024 * 1024:
+        raise ValueError(f"enabled modules exceed 8 MiB ({total} bytes)")
+    merged = list(entries.keys())
+    if fmt == "map":
+        payload = json.dumps({"modules": entries}, ensure_ascii=False, indent=2) + "\n"
+    else:
+        payload = json.dumps({"modules": merged}, ensure_ascii=False, indent=2) + "\n"
+    if len(payload.encode("utf-8")) > _MANIFEST_MAX_BYTES:
+        raise ValueError(f"serialized manifest would exceed {_MANIFEST_MAX_BYTES} bytes")
 
     # All source and current-card inputs are validated before allocating backups
     # or changing card contents.
     backup = _backup_dir(backup_dir, card)
-    # Write the Fsys-safe name and, when a legacy manifest is already on the
-    # card, mirror the payload into it so both stay consistent.
-    manifests = [_safe_card_file(card, f"pilot/{_MANIFEST}", optional=True)]
-    legacy = _safe_card_file(card, f"pilot/{_LEGACY_MANIFESTS[0]}", optional=True)
-    if legacy.exists():
-        manifests.append(legacy)
-    for path in manifests:
-        if path.exists():
-            shutil.copy2(path, backup / path.name)
+    if manifest.exists():
+        shutil.copy2(manifest, backup / "modules.json")
     if target.exists():
         shutil.copy2(target, backup / module.name)
 
@@ -210,19 +242,17 @@ def deploy_module(module: Path, card: Path, expected_sha256: str,
         if _sha256(target) != digest:
             raise IOError("installed module SHA-256 mismatch")
 
-        payload = json.dumps({"modules": merged}, ensure_ascii=False, indent=2) + "\n"
-        for destination in manifests:
-            fd, temp_name = tempfile.mkstemp(prefix=".modules.", suffix=".tmp", dir=pilot)
-            temp_manifest = Path(temp_name)
-            try:
-                with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
-                    stream.write(payload)
-                    stream.flush()
-                    os.fsync(stream.fileno())
-                os.replace(temp_manifest, destination)
-            finally:
-                if temp_manifest.exists():
-                    temp_manifest.unlink()
+        fd, temp_name = tempfile.mkstemp(prefix=".modules.", suffix=".tmp", dir=pilot)
+        temp_manifest = Path(temp_name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
+                stream.write(payload)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temp_manifest, manifest)
+        finally:
+            if temp_manifest.exists():
+                temp_manifest.unlink()
     finally:
         if temp_module.exists():
             temp_module.unlink()
@@ -232,7 +262,7 @@ def deploy_module(module: Path, card: Path, expected_sha256: str,
 
 def list_modules(card: Path) -> list[dict[str, str]]:
     """Return manifest modules and hashes for files directly under /pilot."""
-    manifest = _manifest_file(Path(card), optional=False)
+    manifest = _safe_card_file(Path(card), "pilot/modules.json")
     names = _read_manifest(manifest)
     result = []
     for name in names:
@@ -250,7 +280,7 @@ def export_logs(card: Path, out: Path) -> dict[str, Any]:
     _no_symlink(out, allow_missing=True)
     if card.resolve() == out.resolve() or card.resolve() in out.resolve().parents or out.resolve() in card.resolve().parents:
         raise ValueError("log output must be outside the card")
-    names = _read_manifest(_manifest_file(card, optional=True))
+    names = _read_manifest(_safe_card_file(card, "pilot/modules.json", optional=True))
     sources = [("pilot/log.txt", "log.txt")]
     sources.extend((f"pilot/modules/{Path(name).stem}/module.log", f"modules/{Path(name).stem}/module.log") for name in names)
     out.mkdir(parents=True, exist_ok=True)

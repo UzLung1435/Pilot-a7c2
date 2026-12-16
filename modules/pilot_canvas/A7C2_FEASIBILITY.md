@@ -126,17 +126,17 @@ FSYS_FILE_TRACE op=Open path=A:/pilot/MNUI.so handle=81 flags=0x1 result=0
 | `pilot_canvas.so` | 12 + 3 | 不可以 |
 | `pilot_canvas_probe.so` | 18 + 3 | 不可以 |
 
-A6700 上没有暴露这个问题，因为那边一直是把模块编成 `pilot_menu_ui.so` / `pilot_canvas.so` 并放到 `/pilot/`，`modules.txt` 也按长名引用 —— 这要么说明 A6700 的 Fsys 支持 LFN，要么说明那份部署从来没有真正走通，值得单独确认。
-## modules.txt 的两个硬约束
+A6700 上没有暴露这个问题，因为那边一直是把模块编成 `pilot_menu_ui.so` / `pilot_canvas.so` 并放到 `/pilot/`，`modules.json` 也按长名引用 —— 这要么说明 A6700 的 Fsys 支持 LFN，要么说明那份部署从来没有真正走通，值得单独确认。
+## modules.json 的两个硬约束
 
 把探针改成 `CPROBE.SO` 之后，卡上文件确实在（`mdir` 可见，68,568 字节），但 run-jt67d2mb 里模块依然没被加载 —— 这次更彻底，连 `MNUI.so` 都没打开：
 
 ```
-FSYS_FILE_TRACE op=Open path=A:/pilot/modules.txt handle=41 flags=0x1 result=0
+FSYS_FILE_TRACE op=Open path=A:/pilot/modules.json handle=41 flags=0x1 result=0
 FSYS_FILE_TRACE op=Open path=A:/pilot/log.txt     handle=61 flags=0x2 result=0
 ```
 
-`modules.txt` 打开成功，之后没有任何 `.so` 的 Open 行，说明清单解析失败、整体被丢弃。
+`modules.json` 打开成功，之后没有任何 `.so` 的 Open 行，说明清单解析失败、整体被丢弃。
 
 根因在 `patch/pilot_modules.c` 的 `parse_modules_json()`（L42-98）：
 
@@ -245,7 +245,7 @@ PILOT_MODEL=a7c2 bash modules/pilot_canvas/build.sh build/CANVAS.so
 ```
 
 产物 71,304 B（sha256 `4e2d985d…`），仅 `GLIBC_2.17`。卡上文件名必须是 8.3：
-`/pilot/CANVAS.so`，`modules.txt` 里写 `"CANVAS.so"`（扩展名小写，见
+`/pilot/CANVAS.so`，`modules.json` 里写 `"CANVAS.so"`（扩展名小写，见
 `patch/pilot_modules.c:78`）。
 
 ## 尚未移植（A7C2 构建不含这些源文件）

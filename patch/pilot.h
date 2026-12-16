@@ -17,16 +17,14 @@ extern "C" {
 #define PILOT_MODULE_FILE_TRANSFER_MAX (1024u * 1024u)
 #define PILOT_CP_MEM_TRANSFER_MAX 4096u
 
-/* Card-side module manifest inside /pilot/.  The camera Fsys validates the
- * extension of every Fsys_Open() call and refuses .json with status
- * 0x80000041 (invalid argument) while accepting .txt and .so, so the manifest
- * keeps JSON content but must not use a .json name.  Measured on an
- * ILCE-7CM2 (a7c2) body; see docs/USAGE.md. */
-#define PILOT_MANIFEST_NAME "modules.txt"
+/* Card-side module manifest inside /pilot/, same name as Himpq-Pilot
+ * upstream: modules.json.  A previous a7c2 port assumed Fsys refused .json
+ * (0x80000041); real-hardware testing showed .json reads work, so that
+ * constraint is gone and the upstream file name is used again. */
+#define PILOT_MANIFEST_NAME "modules.json"
 
-/* Optional per-module configuration under /pilot/modules/<stem>/.  Same Fsys
- * extension restriction as PILOT_MANIFEST_NAME: the content stays JSON, only
- * the name is forced onto an extension the camera accepts. */
+/* Optional per-module configuration under /pilot/modules/<stem>/.  Upstream
+ * modules use config.txt (not JSON), so the name stays as-is. */
 #define PILOT_MODULE_CONFIG_NAME "config.txt"
 
 typedef int32_t PilotStatus;

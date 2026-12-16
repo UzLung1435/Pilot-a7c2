@@ -5,7 +5,7 @@
 4 / 64 / 256 / 1024 / 2048 B 的 pattern，每次读回校验并恢复成 0；最后核对
 状态页与旧状态槽。
 
-**只跑一次，测完从 `modules.txt` 移除。**
+**只跑一次，测完从 `modules.json` 移除。**
 
 ## 它验证什么
 
@@ -42,13 +42,13 @@ bash modules/cp_write_test/build.sh
 ## 部署与运行
 
 1. `cp_write_test.so` 放到 SD 卡 `/pilot/`；
-2. `/pilot/modules.txt` 的 `modules` 数组里加入 `"cp_write_test.so"`；
+2. `/pilot/modules.json` 的 `modules` 数组里加入 `"cp_write_test.so"`；
 3. 开机，模块 init 自动执行一次；
 4. 看 `/pilot/modules/cp_write_test/module.log`。
 
 ## 测完就删
 
-从 `modules.txt` 去掉 `"cp_write_test.so"`，再删掉 SD 卡上的文件。
+从 `modules.json` 去掉 `"cp_write_test.so"`，再删掉 SD 卡上的文件。
 `0xC64260` 会被恢复成 0，不会在 cave 里留下垃圾。
 
 ## 真机日志（2026-11-30，b14 + 形态 0）

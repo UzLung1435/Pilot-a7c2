@@ -82,9 +82,8 @@ python tools/pilot.py flash install @pilotArgs --yes
 
 ## 3. 安装扩展模块
 
-将模块文件放入 SD 卡 `/pilot/`，并将文件名加入现有 `/pilot/modules.txt` 的 `modules` 数组，保留其他条目及加载顺序。
-相机 Fsys 会拒绝打开 `.json`（`0x80000041`），所以清单文件名是 `modules.txt`、内容仍是 JSON。
-模块的兼容性、下载和具体使用方式以各自的发布说明为准；当前模块清单、移植状态（含 MenuUI 尚未完成 A7 C II 移植）见[首页的“模块与工具”](../README.md#模块与工具)。
+将模块文件放入 SD 卡 `/pilot/`，并在 `/pilot/modules.json` 里登记（文件名与 Himpq-Pilot 上游一致）：可写字符串数组 `{"modules": ["a.so", "b.so"]}`，也可写 enabled-aware 对象映射 `{"modules": {"a.so": true, "b.so": false}}`，保留已有条目与加载顺序。
+模块的兼容性、下载和具体使用方式以各自的发布说明为准；当前模块清单、移植状态（含 A7 C II 的 Live View 菜单）见[首页的“模块与工具”](../README.md#模块与工具)。
 
 ## 4. 日志与停用
 

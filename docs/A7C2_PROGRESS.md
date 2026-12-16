@@ -1,6 +1,25 @@
 # A7 C II (ILCE-7CM2 2.01) 适配进度
 
-最后更新：2026-12-01（menu_ui 全量重移植）。对应代码见 `main` 分支 `3377d80` 之后的工作区改动。
+最后更新：2026-12-17（Live View 菜单实机验证；旧 reported/legacy 后端暂时废弃）。
+
+> **2026-12-17 更新 — Live View 菜单实机验证通过；旧 a7c2 menu_ui 暂时废弃**
+>
+> A7 C II 默认 menu_ui = `modules/menu_ui/pilot_menu_ui_a7c2_live.c`：Live View
+> 长按 MENU 打开自绘双栏菜单（左：PILOT + 模块列表，右：ENABLED + 模块注册的
+> 设置项，含多级 SUBMENU、ENUM 选择弹窗、FONT SIZE 弹窗、LANGUAGE、触摸、半按
+> 快门退出），原生 TextSprite 字体 + 中文 MYingHei 字模。2026-12-17 实机验证通过：
+> 打开/关闭、字体、中英文、触摸、ENABLED、`/pilot/modules.json` + enabled-aware
+> 框架（`b96b3421…`）、响应慢/退出闪烁修复（`f62b8bdb…`）；最后加入的“半按快门
+> 退出 + FONT SIZE 弹窗”（`cdf04591…`）待实机确认。详见
+> [`../modules/menu_ui/LIVE_MENU_A7C2.md`](../modules/menu_ui/LIVE_MENU_A7C2.md)。
+> 旧 `reported` / `legacy` 后端（GOT 克隆 / inline `menu_api`）源码保留但**暂时
+> 废弃**，只供 `PILOT_A7C2_BACKEND=` 对照构建。
+> `patch/pilot_modules.c` manifest parser 已按上游 enabled-aware 语义更新
+> （数组/对象映射），清单文件名恢复上游 `modules.json`；配套框架
+> `build/pilot_a7c2_enabled.so`。
+>
+> **以下正文（截至 2026-12-01）为旧 reported/legacy 后端的阶段性记录，仅作历史
+> 参考；当前 menu_ui 状态以本节与 LIVE_MENU_A7C2.md 为准。**
 
 本文是**阶段性状态快照**，不是设计文档。它记录：哪些能力已经实测通过、
 哪些已经确认但还没做完、哪些只是猜测。已写明的技术细节都带来源（代码路径、
@@ -20,14 +39,12 @@
 **画布（pilot_canvas）已经能在 A7 C II 上跑起来并实测通过**：自建渲染层、自绘内容、
 触摸拖动、双击切页、OSD 文字、只在主界面显示，全部在 qemu 上验证过，零崩溃。
 
-**菜单（menu_ui）2026-12-01 已按 Himpq 架构全量重移植**：A6700 侧重新对齐上游源码，
-A7C II 侧换成「预检 → 克隆 → 修正 → 发布 → 截取 → 服务能力」六段式 GOT 级后端
-（`pilot_menu_ui_a7c2.c`），旧的 inline hook + 自建 `menu_api` 语义树保留为
-`PILOT_A7C2_BACKEND=legacy` 对照。IDA 复核推翻了此前三条「已确认」结论
-（没有 layout 数组 / 没有当前组函数 / 无法新增条目），76 项点位校验、
-四种交叉构建与宿主测试全部通过。**表修正与详情页仍未在 qemu/真机验证，
-默认构建零写入**。详见 `modules/menu_ui/A7C2_PORT_STATUS.md` 与
-`docs/MENU_UI_A7C2_REPORT.md`。
+**菜单（menu_ui）**：A7 C II 默认后端为 Live View 菜单
+（`pilot_menu_ui_a7c2_live.c`），2026-12-17 实机验证通过（原生 TextSprite 字体、
+中英文、触摸、ENABLED、字体大小三档、`modules.json` + enabled-aware 框架）。
+早先的 reported / legacy 后端（GOT 克隆、自建 menu_api 语义树）源码保留但
+**暂时废弃**，只作 `PILOT_A7C2_BACKEND=` 对照；其 2026-12-01 的状态见
+`modules/menu_ui/A7C2_PORT_STATUS.md` 与 `docs/MENU_UI_A7C2_REPORT.md`（历史）。
 
 ~~**菜单（menu_ui）陷入死结**：把条目注入菜单表是可行的~~（行会出现、会被遍历、
 UI 会给它分配位置），但**条目文字显示不出来、点击被拒**。该描述对应已被
@@ -47,7 +64,7 @@ UI 会给它分配位置），但**条目文字显示不出来、点击被拒**�
 | 框架 | Pilot v0.2.0，模块 ABI 2，`PILOT_MODEL=a7c2` |
 | 构建 | WSL `aarch64-linux-gnu-gcc` + `work/pilot-a7c2/sysroot`（相机 glibc 2.25） |
 | glibc 上限 | 产物必须 ≤ `GLIBC_2.17`（构建脚本里有硬校验） |
-| 文件名 | 相机 Fsys 只认 **8.3 短名**；`modules.txt` 里的扩展名必须写**小写 `.so`** |
+| 文件名 | 旧笔记曾记“Fsys 只认 8.3 短名”；2026-12-17 实机用长名 `MNUI.live.a7c2.so` 加载成功，故不再把 8.3 当硬约束；清单里的扩展名仍须小写 `.so` |
 | 安全线 | CP 侧写错会**黑砖不可恢复**，任何 CP 写操作必须先有确证 |
 
 ---
@@ -75,7 +92,7 @@ UI 会给它分配位置），但**条目文字显示不出来、点击被拒**�
 
 | 能力 | 状态 | 说明 |
 | --- | --- | --- |
-| 解析 `modules.txt` 列出模块 | ✅ | 新后端 `load_manifest()`，宿主测试覆盖 |
+| 解析 `modules.json` 列出模块 | ✅ | 新后端 `load_manifest()`，宿主测试覆盖 |
 | GOT 点位预检（17 槽 + 2 张 layout + 名字/菜单/页表） | ✅ | `verify_a7c2_offsets.py` 对真实 `appFw.so` 76/76 通过；任何不符零写入退出 |
 | 克隆 + 发布四张表（Himpq 式修正） | 🟡 | 代码完成、宿主测试通过（4 次 publish）；**2026-12-01 上机日志确认预检全过、4 次 GOT 发布、`setString` 钩子装上、无崩溃**。但只是 identity clone，无菜单入口、无页面呈现验证 |
 | 依赖能力契约（14 个 `pilot_*` 导出 + 能力查询） | ✅ | A6700 / A7C II 符号对齐；能力位由实际装上的拦截阶段运行时计算 |

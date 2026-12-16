@@ -4,8 +4,14 @@ set -euo pipefail
 # Build Pilot's menu_ui module.
 #
 #   PILOT_MODEL=a6700  -> pilot_menu_ui.c      (A6700 2.00, Himpq re-based)
-#   PILOT_MODEL=a7c2   -> pilot_menu_ui_a7c2.c (A7C II 2.01, Himpq-style
-#                         GOT interception + table correction re-port)
+#   PILOT_MODEL=a7c2   -> pilot_menu_ui_a7c2_live.c (A7C II 2.01 Live View
+#                         overlay: hold MENU to open, press MENU to close)
+#
+# A7C II backends:
+#   PILOT_A7C2_BACKEND=live      (default) self-drawn Live View menu.
+#   PILOT_A7C2_BACKEND=reported  the earlier GOT-clone / table re-port
+#                                (pilot_menu_ui_a7c2.c).
+#   PILOT_A7C2_BACKEND=legacy    pre-2026-12 inline hooks + menu_api tree.
 #
 # A7C II legacy backend (pre-2026-12, inline hooks + private menu_api tree):
 #   PILOT_MODEL=a7c2 PILOT_A7C2_BACKEND=legacy
@@ -41,11 +47,15 @@ case "$MODEL" in
         ;;
     a7c2)
         MODEL_FLAGS="-DPILOT_MODEL_A7C2"
-        if [ "${PILOT_A7C2_BACKEND:-reported}" = "legacy" ]; then
-            SOURCE="pilot_menu_ui_a7c2_legacy.c"
-        else
-            SOURCE="pilot_menu_ui_a7c2.c"
-        fi
+        case "${PILOT_A7C2_BACKEND:-live}" in
+            live)     SOURCE="pilot_menu_ui_a7c2_live.c" ;;
+            reported) SOURCE="pilot_menu_ui_a7c2.c" ;;
+            legacy)   SOURCE="pilot_menu_ui_a7c2_legacy.c" ;;
+            *)
+                echo "Unknown PILOT_A7C2_BACKEND: ${PILOT_A7C2_BACKEND}" >&2
+                exit 1
+                ;;
+        esac
         DEFAULT_SYSROOT="/opt/a7c2-sysroot"
         ;;
     *)
@@ -125,7 +135,8 @@ OBJECTS=("$TMP/menu_ui.o")
 
 # RUNTIME_CACHE entry build: link the a7c2-re validated direct-entry backend.
 # This is what actually makes a Pilot row appear in the native menu.
-if [[ "$EXTRA_FLAGS" == *PILOT_A7C2_RUNTIME_CACHE* ]]; then
+if [[ "$EXTRA_FLAGS" == *PILOT_A7C2_RUNTIME_CACHE* ]] && \
+   [ "$SOURCE" = "pilot_menu_ui_a7c2.c" ]; then
     echo "backend:  a7c2 runtime-cache direct entry (item 0x601)"
     for extra_src in runtime_cache_bridge.c \
                      a7c2_native/menu_api.c \
@@ -145,7 +156,7 @@ fi
 # The legacy backend is the only other one that needs the private menu_api
 # runtime.  The re-ported backend is self-contained: no inline hooks, no
 # semantic tree.
-if [ "$MODEL" = "a7c2" ] && [ "${PILOT_A7C2_BACKEND:-reported}" = "legacy" ]; then
+if [ "$MODEL" = "a7c2" ] && [ "${PILOT_A7C2_BACKEND:-live}" = "legacy" ]; then
     for native_src in menu_api.c pilot_native_model.c a7c2_201_menu.c video_menu_bridge.c; do
         obj="$TMP/${native_src%.c}.o"
         # shellcheck disable=SC2086

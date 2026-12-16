@@ -30,7 +30,7 @@
    - 菜单组注入：复制 `0x15480` 字节菜单表 → 在 category 0 的空槽写入
      `index=0x3F`、`rows=N` 的新组 → 改回 GOT。
    - 模块清单：用原生 `Fsys_Open/Fsys_Read/Fsys_Close` 读
-     `<盘符>:/pilot/modules.txt`（失败再试 `modules.json`），解析 JSON 里的
+     `<盘符>:/pilot/modules.json`（失败再试 `modules.json`），解析 JSON 里的
      字符串数组，每个模块一行；读不到时回退到 4 行固定内容。
    - 文本注入：见第三节。
    - 选项注册：`pilot_ui_register_options_v1`。
@@ -197,7 +197,7 @@ WidgetSystem sys_getInstance  0x05BC1388   postMousePress  0x05BC2AC8
 | # | A6700 功能 | A7C II 状态 | 说明 |
 | --- | --- | --- | --- |
 | 1 | 在根菜单里出现 "Pilot" 组 | 完成 | 注入 category 0 的空组槽，`rows` 动态 |
-| 2 | 组内列出已装模块 | 完成 | 解析 `<盘符>:/pilot/modules.txt`；行文本内联 `[on]`/`[off]`（`/pilot/disable` 与每模块 `disable` 标记） |
+| 2 | 组内列出已装模块 | 完成 | 解析 `<盘符>:/pilot/modules.json`；行文本内联 `[on]`/`[off]`（`/pilot/disable` 与每模块 `disable` 标记） |
 | 3 | 行文本由本模块接管 | 完成 | `view_string::draw` inline hook 替换 RID → cstr |
 | 4 | `pilot_ui_set_rid_override_v1` | 完成 | 区间校验 + `rid_text_set`，已导出 |
 | 5 | 模块详情页（名称/版本/描述） | 完成 | 复用原生二级列表屏 `0x2CB`（qemu 实测可见），见第十八节 |
@@ -416,7 +416,7 @@ label/target 不参与；文本又是预渲染图片。把行 id 换成真实项
 
 - 菜单注入改为 opt-in（`-DPILOT_A7C2_ENABLE_MENU_INJECT`），**默认关闭**，默认产物
   不写原生菜单表。
-- 默认产物保留三件事：读 `modules.txt` 得到模块清单、注册两个选项
+- 默认产物保留三件事：读 `modules.json` 得到模块清单、注册两个选项
   （`pilot_ui_register_options_v1`）、装 `setString` 与 `view_string` 两个 hook。
 - 产物 `Pilot/build/MNUI.so`：71,672 B，sha256
   `6f760319787058512723166db420cc19c2531bed3dbb699ffbec02f54823de94`，
@@ -462,7 +462,7 @@ IDA（`appFw.so.i64`，ILCE-7CM2 2.01）逐项核对结果：
   仍只是实验性的静态表注入。
 - 安装前逐项校验期望值；任何一项不符即放弃安装，不写原生菜单表。
 - `open_screen` vtable 钩子把屏幕 id / UI 线程号转给原生后端，供作用域判定。
-- 二级菜单项由 Pilot 的 `modules.txt` 清单生成（最多 16 行），另有版本行与叠加开关。
+- 二级菜单项由 Pilot 的 `modules.json` 清单生成（最多 16 行），另有版本行与叠加开关。
 - `libObj.so` 的 `setString` 实现地址（`0x171944` / `0x171750`）来自参考实现，
   本环境没有该库文件，**未做独立校验**；安装时若不匹配会返回 `-3` 并安全退出。
 - **2026-11-29 qemu 首测**：模块加载、清单解析、setString/view_string 钩子均正常，

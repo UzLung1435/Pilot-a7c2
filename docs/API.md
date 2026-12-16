@@ -8,7 +8,7 @@
 
 ## 1. 模块生命周期
 
-1. SD 卡 `/pilot/modules.txt` 是 JSON 内容，但扩展名必须是 `.txt`（相机 Fsys 拒绝 `.json`）。
+1. SD 卡 `/pilot/modules.json` 是 JSON 内容（与 Himpq-Pilot 上游一致；实机确认 Fsys 可读 `.json`）。
 2. 框架把每个 `.so` 暂存到 `/tmp_wbshd/pilot/modules/`，校验文件名与包哈希。
 3. 在调用模块的 init 之前，框架对模块做 `dlsym(PILOT_MODULE_MODEL_SYMBOL)` 机型校验；机型不符直接跳过。
 4. `dlopen(RTLD_NOW | RTLD_GLOBAL)` 后，框架调用模块导出的：
@@ -43,7 +43,7 @@
 
 ### 模块名与目录
 
-- 模块名来自 `modules.txt` 里的文件名，允许 ASCII 字母、数字、`_`、`-`、`.`；不能以 `.` 开头，不能含 `..`。
+- 模块名来自 `modules.json` 里的文件名，允许 ASCII 字母、数字、`_`、`-`、`.`；不能以 `.` 开头，不能含 `..`。
 - 最多 16 个模块（`PILOT_MODULE_MAX_COUNT`）。
 - 每个模块的配置目录是 `/pilot/modules/<文件名不含扩展名>/`，例如模块 `pilot_a7c2_open_gate.so` 对应 `/pilot/modules/pilot_a7c2_open_gate/`。
 - 配置文件名固定为 `config.txt`（内容仍是 JSON）。
@@ -320,7 +320,7 @@ PilotStatus pilot_module_init(const PilotApi *api)
 ## 12. 相关文档
 
 - `docs/DEVELOPMENT.md`：构建、刷写、调试流程。
-- `docs/USAGE.md`：SD 卡目录与 `modules.txt` 格式。
+- `docs/USAGE.md`：SD 卡目录与 `modules.json` 格式。
 - `docs/HOOK-API-DESIGN.md`：计划中的通用 hook API（未实现）。
 - `docs/A7C2-CP-PATCH-STATUS.md`：A7 C II UIPC v4 补丁状态与真机验证记录。
 - `modules/a7c2_open_gate/README.md`：一个完整使用本 API 的模块实例（含 CP UIPC v4 与 appFw 注入）。

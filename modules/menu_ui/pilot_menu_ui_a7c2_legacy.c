@@ -664,8 +664,7 @@ static int __attribute__((unused)) install_view_string_hook(void)
  * The A6700 backend reads <drive>:/pilot/modules.json through the native
  * Fsys_* entry points and turns every entry into one list row.  The A7C II
  * exposes the same entry points, so the read is replayed here.  The
- * manifest is modules.txt because the camera refuses to open .json, while
- * its contents are still a JSON object.
+ * manifest is modules.json, same as Himpq-Pilot upstream.
  */
 
 #define PILOT_ROWS_FALLBACK 4u

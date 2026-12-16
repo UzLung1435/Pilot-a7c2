@@ -51,7 +51,7 @@ A7 C II 上的交互与 A6700 不同（没有 DISP 虚拟页）：
 
 缩放的实现要点：canvas 内部仍是 600×300，布局坐标不变；只有 widget 尺寸和绘制视口按比例缩小（`a7c2_scope_set_scale()` 的 Q8 因子），所以缩到 50% 时内容是整体等比变小而不是被裁剪。
 
-**卡上文件名必须是 8.3**：相机 `Fsys` 只认 8.3 短名，`pilot_canvas.so`（16 字符）无法打开，A7 C II 请用 `CANVAS.so`（`modules.txt` 里写 `"CANVAS.so"`，扩展名必须小写）。
+**卡上文件名**：旧实测认为相机 Fsys 只认 8.3 短名，因此 A7 C II 一直用 `CANVAS.so`；2026-12-17 实机用长名 `MNUI.live.a7c2.so` 也加载成功，8.3 不再是硬要求（清单里扩展名仍须小写 `.so`）。
 
 ## 依赖
 
@@ -77,7 +77,7 @@ sysroot 需同时提供相机自身的 C 库头文件（`<sysroot>/usr/include`�
 ## 安装
 
 1. 将 `pilot_canvas.so` 复制到 SD 卡 `/pilot/`。
-2. 在 `/pilot/modules.txt` 的 `modules` 数组中追加 `"pilot_canvas.so"`，并保证 `"pilot_menu_ui.so"` 排在它前面（参考 [`modules.example.txt`](modules.example.txt)）。清单只接受字符串数组；相机 Fsys 打不开 `.json` 文件，所以清单文件名固定为 `modules.txt`、内容仍是 JSON。
+2. 在 `/pilot/modules.json` 的 `modules` 数组中追加 `"pilot_canvas.so"`，并保证 `"pilot_menu_ui.so"` 排在它前面（参考 [`modules.example.txt`](modules.example.txt)）。清单文件名 `modules.json` 与上游一致；格式接受字符串数组或 `{name: bool}` 对象映射（enabled-aware 框架）。
 3. 装卡并完整断电重启相机。
 4. 启动日志写入 `/pilot/log.txt`，本模块自己的日志在 `/pilot/modules/pilot_canvas/module.log`。
 
@@ -94,4 +94,4 @@ sysroot 需同时提供相机自身的 C 库头文件（`<sysroot>/usr/include`�
 ## 停用
 
 - 临时停用：在 SD 卡 `/pilot/` 下创建空的 `disable` 文件后重启。
-- 移除模块：从 `/pilot/modules.txt` 的 `modules` 数组删除 `"pilot_canvas.so"` 后完整断电重启；也可以在 Pilot 菜单中把 **Scope Mode** 设为 `Off`，仅关闭波形绘制。
+- 移除模块：从 `/pilot/modules.json` 的 `modules` 数组删除 `"pilot_canvas.so"` 后完整断电重启；也可以在 Pilot 菜单中把 **Scope Mode** 设为 `Off`，仅关闭波形绘制。

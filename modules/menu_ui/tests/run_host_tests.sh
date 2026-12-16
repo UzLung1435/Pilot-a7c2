@@ -38,4 +38,10 @@ for variant in default correction entry; do
     "$TMP/test-$variant"
 done
 
+echo "== live menu host test (A7C II Live View overlay) =="
+"$CC" -std=c11 -Wall -Wextra -Werror -DPILOT_MODEL_A7C2 \
+    -I "$ROOT/patch" -I "$MODULE_DIR" \
+    -o "$TMP/test-live" "$HERE/test_live_menu.c" -ldl -lpthread
+"$TMP/test-live"
+
 echo "ALL MENU_UI A7C2 HOST CHECKS PASSED"

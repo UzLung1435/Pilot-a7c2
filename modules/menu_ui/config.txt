@@ -21,7 +21,7 @@
     "Live View text and the 0x260 busy dialog have no verified A7C II equivalent; their services return PILOT_STATUS_DISABLED."
   ],
   "features": [
-    "Module list read from /pilot/modules.txt",
+    "Module list read from /pilot/modules.json",
     "Declarative option pages registered by other modules (bool/enum/action/submenu)",
     "Text RID override service (backed by TextSprite::setString GOT hook where available)",
     "Language query, runtime module description",

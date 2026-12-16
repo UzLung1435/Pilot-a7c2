@@ -10,7 +10,7 @@
  * Sizes: 4, 64, 256, 1024, 2048 (2048 is PILOT_CP_UIPC_V4_INLINE_MAX, the
  * largest single v4 frame).
  *
- * Removal: delete it from modules.txt after one run.
+ * Removal: delete it from modules.json after one run.
  */
 #define _GNU_SOURCE
 #include "../../patch/pilot.h"

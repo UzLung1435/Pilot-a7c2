@@ -47,6 +47,13 @@ enum {
     PILOT_UI_CAP_NAVIGATION    = 1u << 9,  /* confirm/back/left/right hooks  */
     PILOT_UI_CAP_SUBMENU       = 1u << 10, /* nested option containers       */
     PILOT_UI_CAP_LAYOUT_BIND   = 1u << 11, /* cloned layout / name tables    */
+    /* A7C II 2.01 Live Menu: a self-drawn two-pane overlay opened by a long
+     * press of the physical MENU key on the Live View screen.  The right
+     * pane is the selected module's settings page (row 0 = enable toggle,
+     * rows 1.. = registered PilotUiOption entries). */
+    PILOT_UI_CAP_LIVE_MENU     = 1u << 12,
+    PILOT_UI_CAP_ENABLE_TOGGLE = 1u << 13, /* manifest enabled=true/false   */
+    PILOT_UI_CAP_LIVE_NAV      = 1u << 14, /* MENU/UP/DOWN/LEFT/RIGHT/ENTER */
 };
 
 #define PILOT_UI_CAPS_SYMBOL   "pilot_ui_get_capabilities_v1"

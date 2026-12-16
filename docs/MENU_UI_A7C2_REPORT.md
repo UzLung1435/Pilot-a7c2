@@ -2,6 +2,11 @@
 
 日期：2026-12-01 · 范围：`Pilot/modules/menu_ui` · 状态：**离线复核完成，qemu/真机行为验证待做**
 
+> **2026-12-17 更新**：本报告针对的旧 reported/legacy menu_ui 后端已**暂时废弃**；
+> A7 C II 默认后端现为 Live View 菜单，见
+> [`../modules/menu_ui/LIVE_MENU_A7C2.md`](../modules/menu_ui/LIVE_MENU_A7C2.md)。
+> 以下内容仅作历史参考。
+
 本报告是独立复核记录，不是设计文档。它回答三个问题：
 ① 旧 `A7C2_PORT_STATUS.md` 里哪些「已确认」结论不成立；
 ② 为什么「依照 Himpq 的 menu_ui」在 A7C II 上是可行的（用户判断的依据）；

@@ -29,7 +29,7 @@ extern "C" {
  *
  * The provider is pilot_canvas.so. Symbols are resolved at call time, so a
  * caller has no link-time dependency on the provider. Add pilot_canvas.so to
- * the modules array of /pilot/modules.txt and load it before callers.
+ * the modules array of /pilot/modules.json and load it before callers.
  *
  * Text remains native: keep using pilot_ui_show_text(). The canvas draws
  * graphics only.

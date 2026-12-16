@@ -54,7 +54,7 @@ A7 C II 的 CP 补丁现状、真机验收与未闭合项见
 
 构建时通过 `PILOT_MODEL=a6700|a7c2` 选择机型（默认 `a6700`）；模块必须调用 `PILOT_DECLARE_MODULE_MODEL()` 导出对应标记。刷写前、部署时、运行时各有一次机型校验，装错机型的 DSO 或模块会在加载前被拒绝。A6700 已验证的产物保持原样，A7 C II 使用全套 `a7c2` 命名。
 
-6K 仍是 ILCE-6700 2.00 专用模块（不在本仓库的 `modules/` 内），非 `a6700` 的构建会被脚本拒绝。Pilot Canvas 与 A7 C II Open Gate 有 A7 C II 后端，用 `PILOT_MODEL=a7c2` 构建；MenuUI 的 A7 C II 移植尚未完成，见下文。
+6K 仍是 ILCE-6700 2.00 专用模块（不在本仓库的 `modules/` 内），非 `a6700` 的构建会被脚本拒绝。Pilot Canvas、A7 C II Open Gate 与 A7 C II MenuUI（Live View 菜单）均有 A7 C II 后端，用 `PILOT_MODEL=a7c2` 构建；见下文。
 
 ## 特性
 
@@ -72,7 +72,7 @@ A7 C II 的 CP 补丁现状、真机验收与未闭合项见
 ```text
 
 2026-11-22T00:00:00Z Pilot startup: ...
-2026-11-22T00:00:00Z Pilot modules.txt loaded count=1
+2026-11-22T00:00:00Z Pilot modules.json loaded count=1
 2026-11-22T00:00:00Z name=cp_probe.so Pilot module loading index=1/1 path=/tmp_wbshd/pilot/modules/cp_probe.so
 2026-11-22T00:00:00Z name=cp_probe.so Pilot module initialized index=1/1 status=0
 ```
@@ -143,10 +143,17 @@ PILOT_MODEL=a7c2 PILOT_SYSROOT=/path/to/a7c2-2.01/sysroot \
 
 ### Menu UI
 
-**A7 C II 的 MenuUI 暂未完成移植。**
+A7 C II 2.01 默认使用 **Live View 菜单**（`modules/menu_ui/pilot_menu_ui_a7c2_live.c`）：
+在 Live View 长按 MENU 打开自绘双栏菜单（左：PILOT + 模块列表；右：ENABLED + 模块注册的设置项，
+支持包含多级 SUBMENU、ENUM 选择弹窗、字体大小与语言设置、触摸选择与半按快门关闭）。
+文本使用相机原生 TextSprite 默认字体；中文走固件 MYingHei 字模。
+实机已验证（2026-12-17）：打开/关闭、原生字体、中英文切换、触摸、ENABLED 写回、
+字体大小三档。详见 [Live 菜单说明](modules/menu_ui/LIVE_MENU_A7C2.md) 与构建说明。
 
-A6700 2.00 的菜单注入已实机验证（在“自定义设置”里增加 Pilot 入口，查看版本与模块列表）。A7 C II 2.01 的条目名称与点击目标由条目 id 查表决定（不是描述符里的 RID 字段），新增自定义 id 会显示为空白并报「此功能被禁止」，因此注入仍是编译期 opt-in（默认关闭），后端只完成读清单、注册选项与两个文本 hook。A7 C II 的条目表、opt-in 开关与已知限制见
-[A7 C II 菜单结论](modules/menu_ui/A7C2_PORT_STATUS.md)（不再提供独立的 Menu UI 使用说明）。
+A6700 2.00 的上游 Menu UI（原生菜单注入）继续保留并实机验证。A7 C II 早先的
+`reported` / `legacy` MenuUI 后端源码保留但**暂时废弃**，仅作对照构建
+（`PILOT_A7C2_BACKEND=reported|legacy`），不再推荐。旧后端的状态与结论见
+[A7 C II 菜单结论](modules/menu_ui/A7C2_PORT_STATUS.md)。
 
 ## 许可
 

@@ -1,5 +1,10 @@
 # A7C II (ILCE-7CM2 2.01) menu_ui 移植状态
 
+> **2026-12-17 更新**：本文描述的 A7 C II 旧 menu_ui 后端（`pilot_menu_ui_a7c2.c`，
+> `PILOT_A7C2_BACKEND=reported`；legacy 同理）**暂时废弃**。默认后端已改为 Live View
+> 菜单（`pilot_menu_ui_a7c2_live.c`），见 [`LIVE_MENU_A7C2.md`](LIVE_MENU_A7C2.md)。
+> 以下内容仅作历史参考。
+
 > **2026-12-01 重写。** 本文取代此前 939 行的逐轮日志版；原文完整保留在
 > [`A7C2_PORT_STATUS.history.md`](A7C2_PORT_STATUS.history.md)，仅供考据，
 > **不再是结论来源**。结论以本文 + [`a7c2_offsets.json`](a7c2_offsets.json)
