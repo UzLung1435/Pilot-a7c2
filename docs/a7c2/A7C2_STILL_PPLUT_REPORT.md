@@ -272,6 +272,6 @@ IDA 实例：`ida-36192` = A7C2 appFw（VA=IDA 地址），`ida-30264` = A7C2 CP
 ## 11. 相关文档
 
 - `docs/A7C2-PORT.md` — Pilot 框架移植
-- `docs/A7C2-CP-PATCH-REVIEW.md` / `A7C2-CP-PATCH-STATUS.md` — CP 补丁
+- `docs/a7c2/A7C2-CP-PATCH-REVIEW.md` / `A7C2-CP-PATCH-STATUS.md` — CP 补丁
 - `work/cineei/cine-ei-gate-2026-10-23.md` — 同类机型门控分析
 - `Himpq-Pilot/modules/pplut_still/` — 供体模块

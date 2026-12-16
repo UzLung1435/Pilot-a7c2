@@ -8,6 +8,8 @@
 
 Pilot 是索尼相机的模块化扩展框架，支持运行时访问 AP / CP 内存、写入代码区，并从 SD 卡加载功能模块。
 
+> **A7 C II fork 说明**：本分支额外支持 Sony ILCE-7CM2（A7 C II，固件 2.01）。`/modules` 目录沿用本 fork 的内容，因此上面部分上游模块链接可能指向本分支不包含的模块。A7 C II 的机型适配文档单独存放在 [docs/a7c2/](docs/a7c2/README.md)。
+
 **[使用指南](docs/USAGE.zh-CN.md) · [开发文档](docs/DEVELOPMENT.md) · [研究来源与致谢](NOTICE.md)**
 
 <table>
@@ -19,11 +21,11 @@ Pilot 是索尼相机的模块化扩展框架，支持运行时访问 AP / CP �
 
 ## 功能
 
-- **视频录制** — [2K / 4K / 5.76K OpenGate、6K 录制、1080p 超采](modules/video_modes/) · [快门角度控制](modules/shutter_angle/)
-- **拍摄辅助** — [变形镜头反挤压](modules/desqueeze/) · [实时波形图](modules/pilot_canvas/) · [手持稳定性指示](modules/handheld_assist/)
-- **照片拍摄** — [在照片模式下使用 PPLUT1–4](modules/pplut_still/)
-- **Pilot Utils** — [FL2 / FL3 创意外观、绕过 SD 卡速度检查、关机时关闭快门帘](modules/utils/) · [浏览和分享滤镜](filters/)
-- **系统扩展** — [在相机菜单中管理模块](modules/menu_ui/) · [无线调试](modules/sdb/)
+- **视频录制** — [2K / 4K / 5.76K OpenGate、6K 录制、1080p 超采](modules/video_modes) · [快门角度控制](modules/shutter_angle)
+- **拍摄辅助** — [变形镜头反挤压](modules/desqueeze) · [实时波形图](modules/pilot_canvas) · [手持稳定性指示](modules/handheld_assist)
+- **照片拍摄** — [在照片模式下使用 PPLUT1–4](modules/pplut_still)
+- **Pilot Utils** — [FL2 / FL3 创意外观、绕过 SD 卡速度检查、关机时关闭快门帘](modules/utils) · [浏览和分享滤镜](filters)
+- **系统扩展** — [在相机菜单中管理模块](modules/menu_ui) · [无线调试](modules/sdb)
 
 [全部模块](modules/README.md) · [社区模块](community.json) · [下载](https://github.com/Himpq/Pilot/releases)
 

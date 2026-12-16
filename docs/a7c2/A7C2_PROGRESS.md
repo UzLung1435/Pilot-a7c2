@@ -9,9 +9,9 @@
 > 设置项，含多级 SUBMENU、ENUM 选择弹窗、FONT SIZE 弹窗、LANGUAGE、触摸、半按
 > 快门退出），原生 TextSprite 字体 + 中文 MYingHei 字模。2026-12-17 实机验证通过：
 > 打开/关闭、字体、中英文、触摸、ENABLED、`/pilot/modules.json` + enabled-aware
-> 框架（`b96b3421…`）、响应慢/退出闪烁修复（`f62b8bdb…`）；最后加入的“半按快门
+> 框架（`c7c331f4…`）、响应慢/退出闪烁修复（`f62b8bdb…`）；最后加入的“半按快门
 > 退出 + FONT SIZE 弹窗”（`cdf04591…`）待实机确认。详见
-> [`../modules/menu_ui/LIVE_MENU_A7C2.md`](../modules/menu_ui/LIVE_MENU_A7C2.md)。
+> [`../modules/menu_ui/a7c2/LIVE_MENU_A7C2.md`](../../modules/menu_ui/a7c2/LIVE_MENU_A7C2.md)。
 > 旧 `reported` / `legacy` 后端（GOT 克隆 / inline `menu_api`）源码保留但**暂时
 > 废弃**，只供 `PILOT_A7C2_BACKEND=` 对照构建。
 > `patch/pilot_modules.c` manifest parser 已按上游 enabled-aware 语义更新
@@ -27,10 +27,10 @@
 
 其它细节文档：
 
-- `modules/pilot_canvas/A7C2_FEASIBILITY.md` —— 画布后端的符号与宿主可行性
-- `modules/pilot_canvas/A7C2_CP_NOTES.md` —— CP 协处理器的静态分析过程
-- `modules/menu_ui/A7C2_PORT_STATUS.md` —— 菜单后端的结论与构建
-- `modules/menu_ui/a7c2_reverse_notes.md` —— 菜单系统的逆向笔记
+- `modules/pilot_canvas/a7c2/A7C2_FEASIBILITY.md` —— 画布后端的符号与宿主可行性
+- `modules/pilot_canvas/a7c2/A7C2_CP_NOTES.md` —— CP 协处理器的静态分析过程
+- `modules/menu_ui/a7c2/A7C2_PORT_STATUS.md` —— 菜单后端的结论与构建
+- `modules/menu_ui/a7c2/a7c2_reverse_notes.md` —— 菜单系统的逆向笔记
 
 ---
 
@@ -44,7 +44,7 @@
 中英文、触摸、ENABLED、字体大小三档、`modules.json` + enabled-aware 框架）。
 早先的 reported / legacy 后端（GOT 克隆、自建 menu_api 语义树）源码保留但
 **暂时废弃**，只作 `PILOT_A7C2_BACKEND=` 对照；其 2026-12-01 的状态见
-`modules/menu_ui/A7C2_PORT_STATUS.md` 与 `docs/MENU_UI_A7C2_REPORT.md`（历史）。
+`modules/menu_ui/a7c2/A7C2_PORT_STATUS.md` 与 `modules/menu_ui/a7c2/MENU_UI_A7C2_REPORT.md`（历史）。
 
 ~~**菜单（menu_ui）陷入死结**：把条目注入菜单表是可行的~~（行会出现、会被遍历、
 UI 会给它分配位置），但**条目文字显示不出来、点击被拒**。该描述对应已被
@@ -262,7 +262,7 @@ A7 C II 的 `appFw.so` 里 `ux::gfxeng` / `ux::wgtsys` 全是 **PLT 导入桩**�
 3. UXEngine::wgtsys() → WidgetSystem*
 4. core::ID::genID("PILOT_CV")
 5. createLayer(this=wgtsys, &id)           // 成员函数！this 在 x0、id 在 x1
-6. vt[1](layer, 1)   vt[3](layer, 0)
+6. vt[1](../layer, 1)   vt[3](../layer, 0)
 7. Widget() → setSize(600,300) → setLayerID(&id)
 8. pilot_canvas_create_v1(600,300,RECT) + bind_widget_v1(widget)
 9. 33 ms 一帧：clear / draw_grid / fill_rect / commit
@@ -354,7 +354,7 @@ IDA 载入 RAW binary 要先 `ida_segment.rebase_program(0x108000, 0)`，Thumb �
 > **2026-11-30 更新**：三项均已在真机验证通过——形态 0（`0x4EC 0xD→0xF`）
 > 让 cave 页 `XN=0` 可执行、DACR 写通、跨页执行正常；状态页已移到
 > `0xC64220`，写通道 4/64/256/1024/2048 B 全部通过。当前实现与验证记录见
-> `Pilot/docs/A7C2-CP-PATCH-STATUS.md`。下面几段保留为历史状态。
+> `Pilot/docs/a7c2/A7C2-CP-PATCH-STATUS.md`。下面几段保留为历史状态。
 
 补丁代码（`patch/cp/a7c2_uipc_v4/`，`patch.bin` 868 B、`branch.bin` 4 B `b0 f3 cb b1`）
 已编译，spec 已生成，`build/cpapp-b.a7c2-patched.bin` 已产出（18,090,880 B，
@@ -475,12 +475,12 @@ A6700 有 0x1C3（`dlg_stock_000` 风格的长文本详情页 + 集中 layout）
 
 | 路径 | 说明 |
 | --- | --- |
-| `modules/pilot_canvas/A7C2_FEASIBILITY.md` | 画布符号与宿主可行性 |
-| `modules/pilot_canvas/A7C2_CP_NOTES.md` | CP 静态分析（§0–§7） |
+| `modules/pilot_canvas/a7c2/A7C2_FEASIBILITY.md` | 画布符号与宿主可行性 |
+| `modules/pilot_canvas/a7c2/A7C2_CP_NOTES.md` | CP 静态分析（§0–§7） |
 | `modules/pilot_canvas/a7c2_host.c` | A7 C II 的宿主：建层、建 widget、绘制、触摸、切页、屏幕守卫 |
 | `modules/pilot_canvas/a7c2_probe.c` | 早期探针（保留作参考） |
-| `modules/menu_ui/A7C2_PORT_STATUS.md` | 菜单后端结论 |
-| `modules/menu_ui/a7c2_reverse_notes.md` | 菜单逆向笔记（17 节） |
+| `modules/menu_ui/a7c2/A7C2_PORT_STATUS.md` | 菜单后端结论 |
+| `modules/menu_ui/a7c2/a7c2_reverse_notes.md` | 菜单逆向笔记（17 节） |
 | `modules/menu_ui/offsets_a7c2.h` | 菜单后端用到的全部偏移 |
 | `patch/cp/a7c2_uipc_v4/` | CP 补丁工程（`link.ld`/`hook.S`/`patch_handler.c`/`gen_patch.py`） |
 | `patch/cp/a7c2_uipc_v4/README.md` | CP 补丁的构建与刷写 |

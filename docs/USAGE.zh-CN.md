@@ -2,7 +2,7 @@
 
 中文 · [English](USAGE.md)
 
-框架发布下载：[Releases](https://github.com/Himpq/Pilot/releases)。适用 Sony ILCE-6700 固件 2.00，模块 ABI 为 2。
+框架发布下载：[Releases](https://github.com/Himpq/Pilot/releases)。适用 Sony ILCE-6700 固件 2.00，模块 ABI 为 2。本 fork 另外支持 Sony ILCE-7CM2（A7 C II）固件 2.01；机型相关说明见 [A7 C II 文档](a7c2/README.md)。
 
 ## 方式一：使用 Pilot Manager（图形界面，Windows 推荐）
 

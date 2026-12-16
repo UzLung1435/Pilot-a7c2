@@ -208,11 +208,11 @@ BL  createLayer
 LDR X1, [X0]        ; vptr
 LDR X2, [X1, #8]    ; vtable[1]
 MOV W1, #1
-BLR X2              ; layer->vt[1](1)
+BLR X2              ; layer->vt[1](../1)
 
 LDR X2, [X1, #0x18] ; vtable[3]
 MOV W1, #0
-BLR X2              ; layer->vt[3](0)
+BLR X2              ; layer->vt[3](../0)
 ```
 
 最新一版探针会 dump `vt[0..7]` 并尝试这两次调用，之后再试 `Widget::Widget()` 构造，确认 widget 对象能不能独立建出来。
@@ -226,7 +226,7 @@ BLR X2              ; layer->vt[3](0)
 
 1. `dl_iterate_phdr` 找 `appFw.so` 基址；
 2. 轮询 `base + 0x5F66BF0`（`sub_17CCF6C` 写第一个全局层指针的地方）直到 UI 起来；
-3. `ID::genID("PILOT_CV")` → `WidgetSystem::createLayer(this, &id)` → `vt[1](layer,1)`、`vt[3](layer,0)`；
+3. `ID::genID("PILOT_CV")` → `WidgetSystem::createLayer(this, &id)` → `vt[1](../layer,1)`、`vt[3](../layer,0)`；
 4. `Widget::C2(obj)` + `setSize(600,300)` + `setLayerID(&id)`，对象放模块内的 16 KiB 对齐缓冲；
 5. `pilot_canvas_create_v1(600,300,PILOT_CANVAS_BACKEND_RECT)` + `pilot_canvas_bind_widget_v1(c, widget)`；
 6. 33 ms 一帧：`clear` → `draw_grid(8,9,5)` → 600 条三角波竖条 `fill_rect` → `commit`。

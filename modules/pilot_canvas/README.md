@@ -2,6 +2,8 @@
 
 为 ILCE-6700（固件 2.00）提供 Live View 原生画布绘制引擎与实时波形图/示波器悬浮组件，模块文件为 `pilot_canvas.so`。本目录是 Pilot 仓库中的模块实现，构建与安装约定遵循 [`docs/DEVELOPMENT.md`](../../docs/DEVELOPMENT.md)、[`docs/USAGE.md`](../../docs/USAGE.md)。
 
+> **机型文档**：本文件是通用说明；A7 C II 的可行性/端口记录与 CP 笔记放在 [`a7c2/`](a7c2/)。
+
 <table>
   <tr>
     <td width="50%"><img width="100%" alt="LUMA 波形图" src="assets/waveform_luma.png" /></td>
@@ -39,7 +41,7 @@ Pilot 按机型隔离构建与加载：模块必须与框架用同一个 `PILOT_
 
 A6700 的 `canvas_core.c` / `canvas_text.c` / `canvas_panel.c` 使用的 appFw.so GOT 槽位（帧回调、触摸、DISP 键）与 DISP 模式 BSS 偏移都是在 ILCE-6700 2.00 上定位的，`canvas_cp_sensors.c` 的 CP RAM OPD 表、镜头信息、WB 增益与几何地址同样是 A6700 专用；A7 C II 地址不同且部分设施不存在，所以 A7C2 构建只链接 `pilot_canvas.c`、`canvas_core.c`、`canvas_cp_sensors.c`、`a7c2_host.c`、`a7c2_scope.c` —— 其中 `canvas_cp_sensors.c` 的 OPD 表地址已换成 A7 C II 的 `0x01651738`（推导过程见 `A7C2_CP_NOTES.md` §3），镜头信息与几何地址仍是 A6700 的值，读失败时只是不显示焦距，不影响波形。
 
-A7 C II 没有可复用的 Live View widget（A6700 由 `menu_ui` 的 `pilot_lv_text_widget.inc` 递入），因此 `a7c2_host.c` 自己用 `WidgetSystem::createLayer` 建渲染层与 widget，再绑定 canvas；`a7c2_scope.c` 是 `canvas_scope_widget.c` 的渲染部分，去掉 `PilotPanel` 依赖后由宿主直接调用，五个视图与配色同 A6700 一致。详见 [`A7C2_FEASIBILITY.md`](A7C2_FEASIBILITY.md) 与 [`A7C2_CP_NOTES.md`](A7C2_CP_NOTES.md)。
+A7 C II 没有可复用的 Live View widget（A6700 由 `menu_ui` 的 `pilot_lv_text_widget.inc` 递入），因此 `a7c2_host.c` 自己用 `WidgetSystem::createLayer` 建渲染层与 widget，再绑定 canvas；`a7c2_scope.c` 是 `canvas_scope_widget.c` 的渲染部分，去掉 `PilotPanel` 依赖后由宿主直接调用，五个视图与配色同 A6700 一致。详见 [`A7C2_FEASIBILITY.md`](a7c2/A7C2_FEASIBILITY.md) 与 [`A7C2_CP_NOTES.md`](a7c2/A7C2_CP_NOTES.md)。
 
 A7 C II 上的交互与 A6700 不同（没有 DISP 虚拟页）：
 

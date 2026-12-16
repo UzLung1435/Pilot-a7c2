@@ -1,7 +1,7 @@
 # A7C II Live Menu UI（实时取景界面菜单）
 
 适用机型：**Sony ILCE-7CM2（A7C II）固件 2.01**（`2ea02f7e…` stock / `1aaeb8fb…` FL23）。
-后端源文件：[`pilot_menu_ui_a7c2_live.c`](pilot_menu_ui_a7c2_live.c)。自 2026-12-16 起
+后端源文件：[`pilot_menu_ui_a7c2_live.c`](../pilot_menu_ui_a7c2_live.c)。自 2026-12-16 起
 `PILOT_MODEL=a7c2` 的默认构建是 Live 后端；旧的 GOT/表克隆后端仍可用
 `PILOT_A7C2_BACKEND=reported` 构建，`legacy` 亦保留。
 
@@ -181,7 +181,7 @@ PILOT 概览页新增 `FONT SIZE / 字体大小` 行，确认/触摸会弹出与
 > `patch/pilot_modules.c::parse_modules_json` 本来就是 enabled-aware 的
 > （数组 / 对象映射两种写法都接受，`false` 的条目不 stage、不加载）；
 > a7c2 fork 以前用的是旧版解析器，所以需要刷本次的
-> `build/a7c2-live/pilot.so`（sha `b96b3421…`）到 `/usr/lib/pilot.so`。
+> `build/a7c2-live/pilot.so`（sha `c7c331f4…`）到 `/usr/lib/pilot.so`。
 >
 > ⚠️ **旧框架只能读字符串数组**。2026-12-17 实机日志出现过
 > `Pilot modules.json rejected; optional features disabled`：在菜单里把 CANVAS
@@ -203,7 +203,7 @@ PILOT 概览页新增 `FONT SIZE / 字体大小` 行，确认/触摸会弹出与
 
 ## 模块如何适配（导出接口）
 
-公共头文件：[`pilot_ui.h`](pilot_ui.h)。协议照搬 Himpq-Pilot 的
+公共头文件：[`pilot_ui.h`](../pilot_ui.h)。协议照搬 Himpq-Pilot 的
 `PilotUiOption` / `PilotUiMenuSpec`，**模块不需要绘制任何东西**，也不需要链接
 `pilot_menu_ui.so` —— 调用都是头文件里的 `dlsym(RTLD_DEFAULT, …)` 内联包装。
 
@@ -368,7 +368,7 @@ PILOT_A7C2_APPFW=<appFw.so> bash modules/menu_ui/tests/run_host_tests.sh
 - 原生 TextSprite 字体、中文 / English 切换；中文位图字模显示正常。
 - 触摸点选左栏模块、点选 ENABLED / 设置行；`ENABLED` 开关与清单写回。
 - 字体大小 NORMAL / LARGE / XL 三档实机生效（旧版为直接循环切换，现改为弹窗）。
-- 2026-12-17：恢复上游 `/pilot/modules.json` + enabled-aware 框架（`b96b3421…`）
+- 2026-12-17：恢复上游 `/pilot/modules.json` + enabled-aware 框架（`c7c331f4…`）
   后实机验证通过；`ENABLED` 写回的 pretty 对象映射可被新框架重新加载。
 - 实机反馈「菜单操作久了响应变慢」与「按 MENU 退出后 Live View 闪几下」：
   对应 `f62b8bdb…` 构建（去掉逐键日志、退出不再清空 active sprite）——
@@ -412,8 +412,8 @@ PILOT_A7C2_APPFW=<appFw.so> bash modules/menu_ui/tests/run_host_tests.sh
 | 文件 | 说明 | SHA-256 |
 |---|---|---|
 | `MNUI.so` | A7C II Live Menu 后端（= `build/MNUI.live.a7c2.so`，75,208 B） | `cdf045914be5282298c8a3f59f548356508bb9c9424abaff8d06aadc838e8f87` |
-| `pilot.so` | enabled-aware 框架 DSO（= `build/pilot_a7c2_enabled.so`，41,968 B） | `b96b34212c7ff6733fcbfecd6253881ad4a9a024e86d630b10e0b68e81e71b24` |
+| `pilot.so` | enabled-aware 框架 DSO（= `build/pilot_a7c2_enabled.so`，52,000 B） | `c7c331f459faf174b0f886596c95b6584211ca27504ac85bdd8c967698bf8650` |
 
 `MNUI.so` 放 SD 卡 `/pilot/`；`pilot.so` 替换 `/usr/lib/pilot.so`。清单文件名已恢复为
-上游的 `/pilot/modules.json`，**必须**配套新版 `pilot.so`（`b96b3421…`，含
+上游的 `/pilot/modules.json`，**必须**配套新版 `pilot.so`（`c7c331f4…`，含
 enabled-aware 解析器）；只换 `MNUI.so` 时旧框架找不到 `modules.json`。

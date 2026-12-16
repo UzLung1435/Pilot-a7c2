@@ -638,7 +638,7 @@ original-rows-preserved=7` 在三个 cache 上重复出现；全程没有 `SEGV`
   `scr7001_1003 -> scr7001_1004` 与 `CREATE_SCREEN id=0x2cb` 是同一次切换。
   原第七节"没有详情页"只对 A67 的 `0x3F242E0` 文本槽名字表与屏号 `0x1C3` 成立，
   已标注推翻；第八节 5–8 项状态同步改为完成；`a7c2_reverse_notes.md` 与
-  `docs/A7C2_PROGRESS.md` 的对应推论一并对齐。
+  `docs/a7c2/A7C2_PROGRESS.md` 的对应推论一并对齐。
 
 - **2026-11-29 qemu 九次测试（invalidate 空树崩溃，已修复）**：`run-3xvf0mzi/console.log`
   点击 Pilot 时不是 SEGV，而是我们自己的护栏

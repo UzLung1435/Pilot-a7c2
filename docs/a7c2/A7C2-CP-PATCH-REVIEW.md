@@ -321,7 +321,7 @@ AP 侧已有的读通道（`/dev/pcidma`）直接量出来，不需要 CP 配合
 | 状态页是否与代码重叠 | 刷修复版后 `0xC64220` 出现 `PTCH`、`0xC64180` 仍是 `42 88 41 68` |
 | 相机当前是哪一版 | `hook: state=stock / form0-hook / other` |
 
-细节与判读表见 [modules/cp_probe/README.md](../modules/cp_probe/README.md)。
+细节与判读表见 [modules/cp_probe/README.md](../../modules/cp_probe/README.md)。
 宿主侧已用原厂镜像 + 构造页表跑通逻辑自测（`test_host.c`），本机未交叉编译。
 
 ---

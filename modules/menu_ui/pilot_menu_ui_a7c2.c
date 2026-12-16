@@ -30,7 +30,7 @@
  *   PILOT_A7C2_TABLE_CORRECTION  (default off) clone + publish the GOT-
  *        reachable tables (page factory table, both layout arrays, widget
  *        name table).  The MENU table is deliberately NOT published here:
- *        docs/A7C2_PROGRESS.md §5 records that it has five hardcoded
+ *        docs/a7c2/A7C2_PROGRESS.md §5 records that it has five hardcoded
  *        adrp/add readers plus one GOT reader, so repointing only the GOT
  *        gives two inconsistent copies and crashed at sub_1B765B0.  The
  *        proven route for the Pilot entry is the a7c2-re runtime cache

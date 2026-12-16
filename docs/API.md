@@ -322,5 +322,5 @@ PilotStatus pilot_module_init(const PilotApi *api)
 - `docs/DEVELOPMENT.md`：构建、刷写、调试流程。
 - `docs/USAGE.md`：SD 卡目录与 `modules.json` 格式。
 - `docs/HOOK-API-DESIGN.md`：计划中的通用 hook API（未实现）。
-- `docs/A7C2-CP-PATCH-STATUS.md`：A7 C II UIPC v4 补丁状态与真机验证记录。
+- `docs/a7c2/A7C2-CP-PATCH-STATUS.md`：A7 C II UIPC v4 补丁状态与真机验证记录。
 - `modules/a7c2_open_gate/README.md`：一个完整使用本 API 的模块实例（含 CP UIPC v4 与 appFw 注入）。

@@ -15,8 +15,8 @@
 >   请以 `A7C2_PORT_STATUS.md` 与 `verify_a7c2_offsets.py`（76 项）为准。
 >
 > 现行架构与点位：[`A7C2_PORT_STATUS.md`](A7C2_PORT_STATUS.md)、
-> [`a7c2_offsets.json`](a7c2_offsets.json)、[`offsets_a7c2.h`](offsets_a7c2.h)、
-> [`../../docs/MENU_UI_A7C2_REPORT.md`](../../docs/MENU_UI_A7C2_REPORT.md)。
+> [`a7c2_offsets.json`](../a7c2_offsets.json)、[`offsets_a7c2.h`](../offsets_a7c2.h)、
+> [`../../modules/menu_ui/a7c2/MENU_UI_A7C2_REPORT.md`](MENU_UI_A7C2_REPORT.md)。
 > 以下原文保留作考据。
 
 数据库：`D:\Code\Sony_Cam_Compare\appFw.so.i64`（root `appFw.so`，99,960,744B，imagebase 0，333,346 函数）。
@@ -218,8 +218,8 @@ A6700 的 desc 是 `+0x00 label RID / +0x0C screen_id / +0x20 visibility / +0x50
 `dlg_rec231_presenter` ctor 末尾：
 
 ```c
-ivtbl[2](i_view, screen_id, prop, 10, orientation, presenter+24, "No10_Background", &unk_3F15578);
-ivtbl[10](i_view);
+ivtbl[2](../i_view, screen_id, prop, 10, orientation, presenter+24, "No10_Background", &unk_3F15578);
+ivtbl[10](../i_view);
 ```
 
 即 **A7C2 按名字（`"No10_Background"` 这类常量字符串）向 i_view 申请控件**，控件结构与坐标由 i_view 内部管理；而 A6700 的 0x1C3/0x293 屏是从集中式 layout 数组（13 项 / 12 项 × 0x60）按索引构造。
@@ -465,7 +465,7 @@ host 侧验证：`work/test_menu_inject.c` 读 `work/a7c2_menu_table_head.bin`
 for (i = 0; i < *(v6 - 2); ++i) {            /* 该 category 的全部组 */
     v18 = 736 * i;
     while (v17 < v13[2]) {                    /* 注意：用 slot0 的 rows */
-        vtable[2072](a1,
+        vtable[2072](../a1,
                      table + 0x2B30*v8 + 0x28 + 24*v17 + 736*i,  /* 行 v17 的 gid 地址 */
                      a2,
                      &a3[946*v7 + 6 + 2*v19] + 252*v10,

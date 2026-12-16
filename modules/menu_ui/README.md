@@ -4,16 +4,18 @@
 **通过 `dlsym(RTLD_DEFAULT, …)` 解析的 UI 依赖服务**（调用方不需要
 链接 `pilot_menu_ui.so`）。
 
+> **机型文档**：本文件是通用说明；A7 C II 的使用、端口状态与适配记录统一放在 [`a7c2/`](a7c2/)。
+
 > 2026-12-01：本模块按 [Himpq-Pilot](../../../../Himpq-Pilot/modules/menu_ui)
 > 的 `menu_ui` 全量重移植。A6700 侧重新对齐上游源码；A7C II 侧换成
 > 「预检 → 克隆 → 修正 → 发布 → 截取 → 服务」的 GOT 级后端。
-> A7C II 现状与未闭合项见 [`A7C2_PORT_STATUS.md`](A7C2_PORT_STATUS.md)
-> 与 [`../../docs/MENU_UI_A7C2_REPORT.md`](../../docs/MENU_UI_A7C2_REPORT.md)。
+> A7C II 现状与未闭合项见 [`A7C2_PORT_STATUS.md`](a7c2/A7C2_PORT_STATUS.md)
+> 与 [`MENU_UI_A7C2_REPORT.md`](a7c2/MENU_UI_A7C2_REPORT.md)。
 >
 > **2026-12-16：A7C II 新增 Live View 菜单（默认后端）** —— 在 Live View
 > 长按 MENU 打开自绘双栏菜单（左：Pilot + 模块列表；右：ENABLED + 模块注册
 > 的设置项，支持多级 SUBMENU）；打开后按一下 MENU 关闭。详见
-> [`LIVE_MENU_A7C2.md`](LIVE_MENU_A7C2.md)。
+> [`LIVE_MENU_A7C2.md`](a7c2/LIVE_MENU_A7C2.md)。
 > 文本使用相机原生 TextSprite 默认菜单字体（中文走固件 MYingHei 字体字模），
 > 支持触摸点选开关/设置、左栏显示不带 `.so` 的模块名，并可在 PILOT 概览页
 > 切换 English / 中文（`LANGUAGE` 行，写入模块 `config.txt`）。
@@ -81,7 +83,7 @@ union）；`pilot_canvas` 等既有模块无需改动即可编译。
 | `PILOT_MODEL` | 源码 | 状态 |
 |---|---|---|
 | `a6700` | `pilot_menu_ui.c` | Himpq 上游重建，硬件验证过的原路径；完整能力位 |
-| `a7c2`（默认） | `pilot_menu_ui_a7c2_live.c` | **Live View 菜单**：长按 MENU 打开；见 [`LIVE_MENU_A7C2.md`](LIVE_MENU_A7C2.md) |
+| `a7c2`（默认） | `pilot_menu_ui_a7c2_live.c` | **Live View 菜单**：长按 MENU 打开；见 [`LIVE_MENU_A7C2.md`](a7c2/LIVE_MENU_A7C2.md) |
 | `a7c2` + `PILOT_A7C2_BACKEND=reported` | `pilot_menu_ui_a7c2.c` | **暂时废弃**：2026-12 的重移植（GOT 克隆，未接通菜单入口），仅作对照 |
 | `a7c2` + `PILOT_A7C2_BACKEND=legacy` | `pilot_menu_ui_a7c2_legacy.c` + `a7c2_native/` | **暂时废弃**：旧实现，仅作对照，见 [`a7c2_native/LEGACY.md`](a7c2_native/LEGACY.md) |
 

@@ -7,8 +7,8 @@
 
 > **2026-12-01 重写。** 本文取代此前 939 行的逐轮日志版；原文完整保留在
 > [`A7C2_PORT_STATUS.history.md`](A7C2_PORT_STATUS.history.md)，仅供考据，
-> **不再是结论来源**。结论以本文 + [`a7c2_offsets.json`](a7c2_offsets.json)
-> + [`../../docs/MENU_UI_A7C2_REPORT.md`](../../docs/MENU_UI_A7C2_REPORT.md) 为准。
+> **不再是结论来源**。结论以本文 + [`a7c2_offsets.json`](../a7c2_offsets.json)
+> + [`../../modules/menu_ui/a7c2/MENU_UI_A7C2_REPORT.md`](MENU_UI_A7C2_REPORT.md) 为准。
 >
 > 触发重写的原因：用户指出「已确认的项目也可能被推翻」。用 IDA MCP 对
 > `appFw.so.i64` 逐点复核后，旧文档里三条标为「已确认 / 决定性」的结论
@@ -219,5 +219,5 @@ PILOT_FUSE state=COMPLETE
 **qemu 上的行为验证**，不是继续猜测偏移。
 
 历史日志：[`A7C2_PORT_STATUS.history.md`](A7C2_PORT_STATUS.history.md) ·
-复核报告：[`../../docs/MENU_UI_A7C2_REPORT.md`](../../docs/MENU_UI_A7C2_REPORT.md) ·
+复核报告：[`../../modules/menu_ui/a7c2/MENU_UI_A7C2_REPORT.md`](MENU_UI_A7C2_REPORT.md) ·
 逆向笔记更正：[`a7c2_reverse_notes.md`](a7c2_reverse_notes.md)

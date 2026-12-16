@@ -97,7 +97,7 @@ python patch/on_camera.py --cp-restore  # 还原
 - 补丁代码**已在真机跑通**（2026-11-30）：形态 0 刷入后 cave 页
   `0x00C6363E`（XN=0）、写通道 patch → 读回 → `PTCH` ACK → 恢复全部成功，
   旧槽 `0xC64180` 的 handler 代码未被覆盖。细节见
-  `docs/A7C2-CP-PATCH-STATUS.md` §7。
+  `docs/a7c2/A7C2-CP-PATCH-STATUS.md` §7。
 - `STATUS_VA 0x00C64220` 是补丁自己写的状态页（`'PTCH'` 魔数），
   `cp_uipc_probe_v4_locked()` 用 `SELF_END` 发 size=0 探测帧来区分 v4 固件。
   它必须位于 884 B handler blob 之后（`SELF_START + 884 = 0x00C64218`）；

@@ -117,7 +117,7 @@ VA `0xC12D68` 处是代码 —— 两版的零区位置不同，必须各自定�
 
 > **2026-11-30 更新**：以下三项已在真机验证——段权限改为可执行（形态 0 的
 > `0x4EC 0xD→0xF`，L2 `0x63F→0x63E`）、DACR 写通、跨页执行正常。现状与验证
-> 记录见 `Pilot/docs/A7C2-CP-PATCH-STATUS.md`；本节保留为历史分析。
+> 记录见 `Pilot/docs/a7c2/A7C2-CP-PATCH-STATUS.md`；本节保留为历史分析。
 
 1. **段权限**。`classify_range` 沿用的是 A6700 的
    CODE `0x00128000..0x011D8000`、DATA `0x011DA000..0x01ACF674`，A7 C II 的

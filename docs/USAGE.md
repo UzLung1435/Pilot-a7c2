@@ -2,7 +2,7 @@
 
 English · [中文](USAGE.zh-CN.md)
 
-Framework release downloads: [Releases](https://github.com/Himpq/Pilot/releases). Target: Sony ILCE-6700 firmware 2.00, module ABI 2.
+Framework release downloads: [Releases](https://github.com/Himpq/Pilot/releases). Target: Sony ILCE-6700 firmware 2.00, module ABI 2. This fork additionally supports Sony ILCE-7CM2 (A7 C II) firmware 2.01 — see [A7 C II docs](a7c2/README.md) for model-specific notes.
 
 ## Option 1: Pilot Manager (GUI, Recommended on Windows)
 

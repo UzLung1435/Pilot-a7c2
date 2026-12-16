@@ -4,7 +4,7 @@
 
 > **2026-12-17 更新**：本报告针对的旧 reported/legacy menu_ui 后端已**暂时废弃**；
 > A7 C II 默认后端现为 Live View 菜单，见
-> [`../modules/menu_ui/LIVE_MENU_A7C2.md`](../modules/menu_ui/LIVE_MENU_A7C2.md)。
+> [`../modules/menu_ui/a7c2/LIVE_MENU_A7C2.md`](LIVE_MENU_A7C2.md)。
 > 以下内容仅作历史参考。
 
 本报告是独立复核记录，不是设计文档。它回答三个问题：
@@ -13,10 +13,10 @@
 ③ 本次重移植改了什么、验证到什么程度、哪些仍未闭合。
 
 相关文件：
-- 结论状态：[`../modules/menu_ui/A7C2_PORT_STATUS.md`](../modules/menu_ui/A7C2_PORT_STATUS.md)
-- 历史日志（939 行，仅供考据）：[`../modules/menu_ui/A7C2_PORT_STATUS.history.md`](../modules/menu_ui/A7C2_PORT_STATUS.history.md)
-- 机器可读点位：[`../modules/menu_ui/a7c2_offsets.json`](../modules/menu_ui/a7c2_offsets.json)
-- 可复现校验：[`../modules/menu_ui/verify_a7c2_offsets.py`](../modules/menu_ui/verify_a7c2_offsets.py)
+- 结论状态：[`../modules/menu_ui/a7c2/A7C2_PORT_STATUS.md`](A7C2_PORT_STATUS.md)
+- 历史日志（939 行，仅供考据）：[`../modules/menu_ui/a7c2/A7C2_PORT_STATUS.history.md`](A7C2_PORT_STATUS.history.md)
+- 机器可读点位：[`../modules/menu_ui/a7c2_offsets.json`](../a7c2_offsets.json)
+- 可复现校验：[`../modules/menu_ui/verify_a7c2_offsets.py`](../verify_a7c2_offsets.py)
 
 ---
 
@@ -201,7 +201,7 @@ layout / 名字表；菜单入口仍应走 a7c2-re 的运行时缓存路线。�
 | `a7c2_offsets.json` / `verify_a7c2_offsets.py`（新） | 机器可读点位 + 76 项可复现字节校验，含 `overturned` 记录 |
 | `tests/test_a7c2_backend.c` / `run_host_tests.sh`（新） | 宿主内存模型驱动安装阶段：零写入、能力诚实、DISABLED、单槽损坏即中止、表修正发布 4 张表 |
 | `build.sh` | 默认新后端；legacy 可切换；表修正/事件链/运行时缓存为显式编译开关 |
-| 文档 | `A7C2_PORT_STATUS.md` 重写、旧版存为 `.history.md`；`a7c2_reverse_notes.md` 与 `docs/A7C2_PROGRESS.md` 加更正框；`config.txt` 更新；本报告 |
+| 文档 | `A7C2_PORT_STATUS.md` 重写、旧版存为 `.history.md`；`a7c2_reverse_notes.md` 与 `docs/a7c2/A7C2_PROGRESS.md` 加更正框；`config.txt` 更新；本报告 |
 
 ### 4.1 依赖契约的关键变化
 
