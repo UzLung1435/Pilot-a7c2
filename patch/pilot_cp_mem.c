@@ -22,7 +22,7 @@
 #define PILOT_CP_IMAGE_RO_END 0x01000000ull
 #define PILOT_CP_CODE_START   0x00128000ull
 #ifdef PILOT_MODEL_A7C2
-#define PILOT_CP_CODE_END     0x010C6B84ull
+#define PILOT_CP_CODE_END     0x010C7000ull  /* 4.39 broom grp2 end; 2.01 was 0x010C6B84 */
 #define PILOT_CP_SELF_START   0x00C63EA4ull
 #define PILOT_CP_SELF_END     0x00C64240ull
 #elif defined(PILOT_MODEL_FX30)
