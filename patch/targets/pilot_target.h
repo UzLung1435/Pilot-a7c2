@@ -9,7 +9,7 @@
 #define PILOT_PATCH_TARGETS_TARGET_H
 
 #if defined(PILOT_MODEL_A7C2)
-/* Add a7c2_fw201.h here once A7C II boot safe-mode GOT offsets are verified on hardware. */
+#include "pilot_a7c2_fw201.h"
 #elif defined(PILOT_MODEL_FX30)
 /* Add fx30 target header here once FX30 boot safe-mode GOT offsets are verified on hardware. */
 #else
