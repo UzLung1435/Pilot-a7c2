@@ -1,0 +1,7 @@
+{
+  "modules": [
+    "pilot_menu_ui.so",
+    "pilot_sigma_ui.so",
+    "pilot_creative_look.so"
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "modules": [
+    "pilot_menu_ui.so",
+    "pilot_canvas.so",
+    "pilot_sigma_ui.so",
+    "pilot_screen_color.so"
+  ]
+}

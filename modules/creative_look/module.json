@@ -1,0 +1,13 @@
+{
+  "name": "creative_look",
+  "description": "Use the existing six custom Creative Look slots as custom filter slots loaded from .a7look files on the SD card, controlled via MenuUI and SigmaUI",
+  "version": "0.4.7",
+  "abi": 2,
+  "devices": ["a7c2"],
+  "firmware": ["2.01"],
+  "modules": ["pilot_creative_look.so"],
+  "artifacts": {
+    "a7c2": "pilot_creative_look.so"
+  },
+  "requires": ["pilot_menu_ui.so", "pilot_sigma_ui.so"]
+}

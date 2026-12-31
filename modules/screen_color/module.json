@@ -1,0 +1,13 @@
+{
+  "name": "screen_color",
+  "description": "A7C II rear-LCD screen colour (white-point A-B / tint G-M, saturation, gamma, contrast) ported from jackZhou a7c2-tools; controlled through MenuUI registry options and a SigmaUI Live UI page instead of the native Screen Reader menu",
+  "version": "0.4.0",
+  "abi": 2,
+  "devices": ["a7c2"],
+  "firmware": ["2.01"],
+  "modules": ["pilot_screen_color.so"],
+  "artifacts": {
+    "a7c2": "pilot_screen_color.so"
+  },
+  "requires": ["pilot_menu_ui.so", "pilot_sigma_ui.so"]
+}

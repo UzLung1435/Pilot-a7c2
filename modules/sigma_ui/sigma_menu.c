@@ -301,6 +301,10 @@ static const char *live_page_title(const SigmaLiveUiPage *pg)
         return sigma_tr("System Settings", "系统设置");
     if (pg->id && strcmp(pg->id, "sd_bench") == 0)
         return sigma_tr("SD Benchmark", "SD 卡测速");
+    /* Registered Screen Colour page: keep its rail/title labels in the host's
+     * active language (the page itself only supplies a static fallback). */
+    if (pg->id && strcmp(pg->id, "screen_color") == 0)
+        return sigma_tr("Screen Colour", "屏幕色彩");
     return pg->title ? pg->title : (pg->id ? pg->id : "");
 }
 
