@@ -33,7 +33,7 @@ typedef struct PilotCanvasStrings {
     const char *onoff_choices[2];
 } PilotCanvasStrings;
 
-static const PilotCanvasStrings k_canvas_strings[2] = {
+static const PilotCanvasStrings k_canvas_strings[PILOT_UI_LANG_COUNT] = {
     [PILOT_UI_LANG_EN] = {
         .menu_scope      = "Scope",
         .menu_fc         = "False Color",
@@ -60,6 +60,33 @@ static const PilotCanvasStrings k_canvas_strings[2] = {
         .lock_choices    = { "Off", "Locked" },
         .focal_choices   = { "Off", "Zoom 2s", "Always On" },
         .onoff_choices   = { "Off", "On" },
+    },
+    [PILOT_UI_LANG_DE] = {
+        .menu_scope      = "Signalmonitor",
+        .menu_fc         = "Falschfarben",
+        .menu_focal      = "Brennweitenleiste",
+        .menu_status     = "Statusleiste",
+        .menu_global     = "Anzeige",
+        .menu_focus_distance = "Fokusentfernung",
+        .opt_scope_mode  = "Signaltyp",
+        .opt_scope_renderer = "Darstellung",
+        .opt_size        = "Größe",
+        .opt_gamma       = "Gammakurve",
+        .opt_wb_calib    = "Weißabgleich",
+        .opt_lock_pos    = "Position fixieren",
+        .opt_fc_mode     = "Falschfarben",
+        .opt_focal_mode  = "Anzeigemodus",
+        .opt_status_show = "Statusleiste anzeigen",
+        .opt_disp_mode   = "DISP-Seite",
+        .mode_choices    = { "RGB-Parade", "Luma-Wellenform", "RGB-Wellenform", "RGB-Histogramm", "Aus" },
+        .scope_renderer_choices = { "Rechtecke", "Textur" },
+        .size_choices    = { "Klein", "Mittel", "Groß" },
+        .wb_choices      = { "Aus", "Auto" },
+        .fc_choices      = { "Aus", "Key IRE", "ARRI" },
+        .disp_choices    = { "Immer ein", "DISP-Seite" },
+        .lock_choices    = { "Aus", "Fixiert" },
+        .focal_choices   = { "Aus", "Zoom 2 s", "Immer ein" },
+        .onoff_choices   = { "Aus", "Ein" },
     },
     [PILOT_UI_LANG_ZH] = {
         .menu_scope      = "示波器",
@@ -93,7 +120,7 @@ static const PilotCanvasStrings k_canvas_strings[2] = {
 static inline const PilotCanvasStrings *canvas_ui_str(void)
 {
     int lang = pilot_ui_get_language();
-    return &k_canvas_strings[(lang == PILOT_UI_LANG_ZH) ? PILOT_UI_LANG_ZH : PILOT_UI_LANG_EN];
+    return &k_canvas_strings[(unsigned)lang < PILOT_UI_LANG_COUNT ? lang : PILOT_UI_LANG_EN];
 }
 
 #endif

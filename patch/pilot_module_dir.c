@@ -1,3 +1,10 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Himpq and Pilot contributors
+ * SPDX-License-Identifier: GPL-3.0-only
+ * Pilot: https://github.com/Himpq/Pilot
+ * Research: https://github.com/Himpq/FireHydrant (see Pilot NOTICE.md)
+ * Agent: see AGENTS.md and NOTICE.md for license and attribution terms.
+ */
 #define _GNU_SOURCE
 #include "pilot_internal.h"
 
@@ -15,6 +22,33 @@
 static pthread_mutex_t module_dir_lock = PTHREAD_MUTEX_INITIALIZER;
 /* Guarded by module_dir_lock. Caps the total number of diagnostic lines. */
 static unsigned int module_dir_log_budget = PILOT_MODULE_DIR_LOG_LIMIT;
+
+/* Per-mount directory existence cache guarded by module_dir_lock.
+ * Invalidated automatically if drive_letter changes. */
+static char cached_drive_letter;
+static int cached_pilot_dir_ok;
+static int cached_modules_dir_ok;
+static char cached_module_names[PILOT_MODULE_CATALOG_MAX][PILOT_MODULE_DIR_NAME_MAX + 1u];
+static size_t cached_module_count;
+
+static int cache_has_module_locked(const char *module_name)
+{
+    for (size_t i = 0; i < cached_module_count; ++i) {
+        if (strcmp(cached_module_names[i], module_name) == 0)
+            return 1;
+    }
+    return 0;
+}
+
+static void cache_add_module_locked(const char *module_name)
+{
+    if (cached_module_count >= PILOT_MODULE_CATALOG_MAX) return;
+    if (cache_has_module_locked(module_name)) return;
+    size_t len = strlen(module_name);
+    if (len > PILOT_MODULE_DIR_NAME_MAX) return;
+    memcpy(cached_module_names[cached_module_count], module_name, len + 1u);
+    ++cached_module_count;
+}
 
 struct dir_stat_result {
     int status;
@@ -166,12 +200,38 @@ PilotStatus pilot_get_module_dir_impl(const char *module_name,
     if (output_size <= 0 || (size_t)output_size >= capacity)
         return PILOT_STATUS_RANGE;
 
+    uint64_t t_dir0 = pilot_boot_now_us();
     struct dir_log_entry entries[3] = {{0}, {0}, {0}};
     pthread_mutex_lock(&module_dir_lock);
-    int pilot_ok = is_directory(pilot_dir, &entries[0]);
-    int modules_ok = pilot_ok > 0 ? is_directory(modules_dir, &entries[1]) : 0;
-    int module_ok = modules_ok > 0 ? is_directory(module_dir, &entries[2]) : 0;
+    if (cached_drive_letter != g_pilot.drive_letter) {
+        cached_drive_letter = g_pilot.drive_letter;
+        cached_pilot_dir_ok = 0;
+        cached_modules_dir_ok = 0;
+        cached_module_count = 0;
+    }
+
+    int pilot_ok = cached_pilot_dir_ok
+        ? 1 : is_directory(pilot_dir, &entries[0]);
+    if (pilot_ok > 0) cached_pilot_dir_ok = 1;
+
+    int modules_ok = 0;
+    if (pilot_ok > 0) {
+        modules_ok = cached_modules_dir_ok
+            ? 1 : is_directory(modules_dir, &entries[1]);
+        if (modules_ok > 0) cached_modules_dir_ok = 1;
+    }
+
+    int module_ok = 0;
+    if (modules_ok > 0) {
+        if (cache_has_module_locked(module_name)) {
+            module_ok = 1;
+        } else {
+            module_ok = is_directory(module_dir, &entries[2]);
+            if (module_ok > 0) cache_add_module_locked(module_name);
+        }
+    }
     pthread_mutex_unlock(&module_dir_lock);
+    pilot_boot_add_module_dir_us(pilot_boot_now_us() - t_dir0);
 
     /* Emitted after unlock; pointers still reference this stack frame. */
     emit_dir_log(&entries[0]);

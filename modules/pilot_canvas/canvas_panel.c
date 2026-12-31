@@ -7,6 +7,7 @@
 #include "pilot_canvas_internal.h"
 #include "canvas_layout.h"
 #include "canvas_target.h"
+#include "../../sdk/pilot_ap_hook.h"
 #include <stdatomic.h>
 
 #define PILOT_DISP_NO_INFO           1u
@@ -30,6 +31,7 @@ static pthread_mutex_t g_panel_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static volatile int g_pilot_page[PILOT_DISPLAY_COUNT] = { 0, 0 };
 static volatile int g_always_on = 0;
+static void        *g_last_attach_widget[PILOT_DISPLAY_COUNT];
 static atomic_int g_panel_any_dirty;
 
 static int canvas_read_disp_mode(int is_evf)
@@ -232,6 +234,30 @@ void canvas_flush_dirty_panels_ui(void)
         if (!atomic_exchange(&p->render_dirty, 0) || !p->desc.on_render)
             continue;
         for (u32 d = 0; d < PILOT_DISPLAY_COUNT; ++d) {
+            if (!p->canvas[d] && g_last_attach_widget[d] &&
+                g_sym.widget_init_sprite && g_sym.sprite_ctor &&
+                (!p->desc.wants_canvas || p->desc.wants_canvas(p))) {
+                void *widget = g_last_attach_widget[d];
+                p->canvas[d] = pilot_canvas_create_v1((u16)p->desc.w, (u16)p->desc.h,
+                                                      PILOT_CANVAS_BACKEND_RECT);
+                if (p->canvas[d]) {
+                    if (p->desc.sprite_rect_capacity)
+                        p->canvas[d]->rect_capacity = p->desc.sprite_rect_capacity;
+                    g_sym.widget_init_sprite(widget, p->canvas[d]->sprite,
+                                             p->canvas[d]->rect_capacity);
+                    p->widget[d] = widget;
+                    mlogf("CANVAS_PANEL attach id=%s disp=%u widget=%p sprite=%p cap=%u",
+                          p->desc.id, d, widget, p->canvas[d]->sprite,
+                          (unsigned)p->canvas[d]->rect_capacity);
+                    if (g_sym.elem_set_local_pos) {
+                        const PilotPanel *anchor = p->desc.position_anchor ? p->desc.position_anchor : p;
+                        float pos[2] = { (float)anchor->x, (float)anchor->y };
+                        g_sym.elem_set_local_pos(p->canvas[d]->sprite, pos);
+                    }
+                    if (g_sym.elem_set_visible)
+                        g_sym.elem_set_visible(p->canvas[d]->sprite, 1);
+                }
+            }
             if (p->canvas[d] && p->widget[d] &&
                 node_attached_to_widget(p->canvas[d]->sprite, p->widget[d])) {
                 p->desc.on_render(p, p->canvas[d]);
@@ -526,28 +552,28 @@ int canvas_install_touch_hook(void)
     if (!(t->caps & CANVAS_CAP_TOUCH) || !t->off ||
         !t->off->mouse_move_got || !t->off->mouse_press_got || !t->off->mouse_release_got)
         return 0;
-    if (!canvas_appfw_base())
+    uintptr_t base = canvas_appfw_base();
+    if (!base || !g_api)
         return 0;
 
     for (u32 i = 0; i < CANVAS_MAX_FINGERS; ++i)
         g_fingers[i].grabbed_idx = -1;
 
-    union { void *p; fn_post_mouse_move f; } u_move;
-    union { void *p; fn_post_mouse_press f; } u_press;
-    union { void *p; fn_post_mouse_release f; } u_rel;
-    u_move.p  = dlsym(RTLD_DEFAULT, "_ZN2ux6wgtsys12WidgetSystem13postMouseMoveEhssNS_4core8MsecTimeE");
-    u_press.p = dlsym(RTLD_DEFAULT, "_ZN2ux6wgtsys12WidgetSystem14postMousePressEhhNS_4core8MsecTimeE");
-    u_rel.p   = dlsym(RTLD_DEFAULT, "_ZN2ux6wgtsys12WidgetSystem16postMouseReleaseEhhNS_4core8MsecTimeE");
-    if (!u_move.p || !u_press.p || !u_rel.p)
+    void *p_move  = dlsym(RTLD_DEFAULT, "_ZN2ux6wgtsys12WidgetSystem13postMouseMoveEhssNS_4core8MsecTimeE");
+    void *p_press = dlsym(RTLD_DEFAULT, "_ZN2ux6wgtsys12WidgetSystem14postMousePressEhhNS_4core8MsecTimeE");
+    void *p_rel   = dlsym(RTLD_DEFAULT, "_ZN2ux6wgtsys12WidgetSystem16postMouseReleaseEhhNS_4core8MsecTimeE");
+    if (!p_move || !p_press || !p_rel)
         return 0;
 
-    g_orig_post_mouse_move    = u_move.f;
-    g_orig_post_mouse_press   = u_press.f;
-    g_orig_post_mouse_release = u_rel.f;
-
-    int ok_m = canvas_patch_appfw_got(t->off->mouse_move_got, (void *)pilot_post_mouse_move_hook);
-    int ok_p = canvas_patch_appfw_got(t->off->mouse_press_got, (void *)pilot_post_mouse_press_hook);
-    int ok_r = canvas_patch_appfw_got(t->off->mouse_release_got, (void *)pilot_post_mouse_release_hook);
+    int ok_m = pilot_ap_chain_got_slot(g_api, base, base + t->off->mouse_move_got,
+                                       (void *)pilot_post_mouse_move_hook, p_move,
+                                       (void **)&g_orig_post_mouse_move) != 0u;
+    int ok_p = pilot_ap_chain_got_slot(g_api, base, base + t->off->mouse_press_got,
+                                       (void *)pilot_post_mouse_press_hook, p_press,
+                                       (void **)&g_orig_post_mouse_press) != 0u;
+    int ok_r = pilot_ap_chain_got_slot(g_api, base, base + t->off->mouse_release_got,
+                                       (void *)pilot_post_mouse_release_hook, p_rel,
+                                       (void **)&g_orig_post_mouse_release) != 0u;
     mlogf("CANVAS_TOUCH_GOT move=%d press=%d rel=%d", ok_m, ok_p, ok_r);
     if (ok_m && ok_p && ok_r) {
         g_touch_hooked = 1;
@@ -757,6 +783,7 @@ PilotStatus pilot_canvas_attach_v2(void *widget, int is_evf)
     int show = g_always_on ? 1 : g_pilot_page[disp];
 
     pthread_mutex_lock(&g_panel_lock);
+    g_last_attach_widget[disp] = widget;
     for (u32 i = 0; i < g_panel_count; ++i) {
         PilotPanel *p = &g_panels[i];
         if (!p->canvas[disp] && p->desc.wants_canvas && !p->desc.wants_canvas(p))

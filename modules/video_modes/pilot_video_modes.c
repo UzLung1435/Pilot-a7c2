@@ -309,6 +309,25 @@ static int save_config_mode(const PilotApi *api, int mode) {
     return status == PILOT_STATUS_OK;
 }
 
+static const char *const kModeNamesDe[VMODE_COUNT] = {
+    "Standard",
+    "2K OpenGate (24-100p)",
+    "6K 420 (24/50p)",
+    "1080p (6K OS)",
+    "4K OpenGate (24/25/50p)",
+    "5,76K OpenGate (24p/25p)",
+    "3K OpenGate (3072x2048)",
+};
+
+/* Keep fallback banners ASCII and preserve existing messages for other languages. */
+static int vmode_german(void) {
+    return pilot_ui_get_language() == PILOT_UI_LANG_DE;
+}
+
+static const char *vmode_display_name(int mode) {
+    return vmode_german() ? kModeNamesDe[mode] : kModeNames[mode];
+}
+
 static void show_toast(const char *msg, u32 ms) {
     if (pilot_ui_show_text(msg, ms) != PILOT_STATUS_OK)
         pm_toast_show("vmod", 0, 36, 480, 32, msg, ms);
@@ -3566,7 +3585,7 @@ static int check_mode_uipc(const PilotApi *api, int from_mode, int to_mode) {
     pm_emit_log(api, line);
     if (result != PILOT_CP_UIPC_READY_V3 && result != PILOT_CP_UIPC_READY_V4) {
         char toast[96];
-        snprintf(toast, sizeof(toast), "Video Mode: CP UIPC %s", stage);
+        snprintf(toast, sizeof(toast), (vmode_german() ? "Videomodus: CP UIPC %s" : "Video Mode: CP UIPC %s"), stage);
         show_toast(toast, 4000u);
         return 0;
     }
@@ -3603,8 +3622,8 @@ static void block_mode_switches(const PilotApi *api) {
     pm_emit_log(api, VMOD_STOCK_BOOT_DIAGNOSTIC ? "VMOD_SWITCH_BLOCKED next_boot=Stock diagnostic=1 config=preserved"
                     : g_stock_saved_for_restart ? "VMOD_SWITCH_BLOCKED next_boot=Stock"
                                                 : "VMOD_SWITCH_BLOCKED stock_save_failed");
-    show_toast(g_stock_saved_for_restart ? "Video Mode: restart to restore Stock"
-                                        : "Video Mode: disable module and restart", 6000u);
+    show_toast(g_stock_saved_for_restart ? (vmode_german() ? "Neustart stellt Standard wieder her" : "Video Mode: restart to restore Stock")
+                                        : (vmode_german() ? "Modul deaktivieren und neu starten" : "Video Mode: disable module and restart"), 6000u);
 }
 
 static int leave_playback_mode(const PilotApi *api, u32 target_sysmode) {
@@ -3815,7 +3834,7 @@ static enum SwitchResult switch_mode(const PilotApi *api, int from_mode, int to_
             snprintf(rline, sizeof(rline), "VMOD_SWITCH_REFUSED sm=%u em=%u to=%d",
                      entry_sm, entry_em, to_mode);
             pm_emit_log(api, rline);
-            show_toast("Video Mode: disabled in S&Q", 4000u);
+            show_toast((vmode_german() ? "Videomodus: bei S&Q deaktiviert" : "Video Mode: disabled in S&Q"), 4000u);
             return SWITCH_FAILED;
         }
         if (guard == VMOD_GUARD_TRANSIENT)
@@ -4002,9 +4021,9 @@ static enum SwitchResult switch_mode(const PilotApi *api, int from_mode, int to_
     }
     char toast[96];
     if (ok)
-        snprintf(toast, sizeof(toast), "Video Mode: %s", kModeNames[to_mode]);
+        snprintf(toast, sizeof(toast), (vmode_german() ? "Videomodus: %s" : "Video Mode: %s"), vmode_display_name(to_mode));
     else
-        snprintf(toast, sizeof(toast), "Video Mode err (%s)", kModeNames[to_mode]);
+        snprintf(toast, sizeof(toast), (vmode_german() ? "Videomodus: Fehler (%s)" : "Video Mode err (%s)"), vmode_display_name(to_mode));
     show_toast(toast, 4000u);
     vmod_rec_block_leave();
     return ok ? SWITCH_OK : SWITCH_FAILED;
@@ -4022,7 +4041,7 @@ static void vmod_request_mode(int next, PilotUiOption *opt) {
             char rline[96];
             snprintf(rline, sizeof(rline), "VMOD_MENU_REFUSED sm=%u em=%u to=%d", sm, em, next);
             pm_emit_log(g_api, rline);
-            show_toast("Video Mode: disabled in S&Q", 4000u);
+            show_toast((vmode_german() ? "Videomodus: bei S&Q deaktiviert" : "Video Mode: disabled in S&Q"), 4000u);
             pthread_mutex_lock(&g_state_lock);
             if (opt) opt->value = VMODE_STOCK;
             g_vmode_options[0].value = VMODE_STOCK;
@@ -4039,8 +4058,8 @@ static void vmod_request_mode(int next, PilotUiOption *opt) {
         g_vmode_options[0].value = g_applied_mode;
         int stock_saved = g_stock_saved_for_restart;
         pthread_mutex_unlock(&g_state_lock);
-        show_toast(stock_saved ? "Video Mode: restart to restore Stock"
-                               : "Video Mode: disable module and restart", 6000u);
+        show_toast(stock_saved ? (vmode_german() ? "Neustart stellt Standard wieder her" : "Video Mode: restart to restore Stock")
+                               : (vmode_german() ? "Modul deaktivieren und neu starten" : "Video Mode: disable module and restart"), 6000u);
         return;
     }
     need_switch = g_cp_ready && next != g_applied_mode;
@@ -4052,7 +4071,7 @@ static void vmod_request_mode(int next, PilotUiOption *opt) {
 
     if (need_switch && opt) {
         char busy[128];
-        snprintf(busy, sizeof(busy), "Switching to %s...\nPlease wait", kModeNames[next]);
+        snprintf(busy, sizeof(busy), (vmode_german() ? "Wechsel zu %s...\nBitte warten" : "Switching to %s...\nPlease wait"), vmode_display_name(next));
         (void)pilot_ui_show_busy(busy);
     }
 
@@ -4096,7 +4115,7 @@ static void on_native_menu_changed(PilotUiOption *opt, void *user) {
     update_format_labels(cur);
     if (g_api && !VMOD_STOCK_BOOT_DIAGNOSTIC)
         (void)save_config_mode(g_api, desired);
-    show_toast(enabled ? "Native Format Menu: On" : "Native Format Menu: Off", 2500u);
+    show_toast(enabled ? (vmode_german() ? "Sony-Formatmenue: Ein" : "Native Format Menu: On") : (vmode_german() ? "Sony-Formatmenue: Aus" : "Native Format Menu: Off"), 2500u);
 }
 
 #define VMOD_NATIVE_FMT_GROUP_ID 0x22u
@@ -4179,7 +4198,7 @@ static void set_nr_option(PilotUiOption *opt, int bit) {
         pthread_cond_signal(&g_state_cond);
     }
     pthread_mutex_unlock(&g_state_lock);
-    if (reject) show_toast("NR: unavailable", 2500u);
+    if (reject) show_toast((vmode_german() ? "NR: nicht verfuegbar" : "NR: unavailable"), 2500u);
 }
 
 static void on_nr_changed(PilotUiOption *opt, void *user) {
@@ -4230,7 +4249,7 @@ static void service_og2k_100p(const PilotApi *api) {
 
     if (want == applied) {
         if (do_toast && cur_mode != VMODE_OG2K && desired != OG2K_100P_STOCK)
-            show_toast("2K 100p bitrate: active in 2K OG", 3000u);
+            show_toast((vmode_german() ? "2K 100p: Bitrate aktiv in 2K OG" : "2K 100p bitrate: active in 2K OG"), 3000u);
         return;
     }
 
@@ -4267,7 +4286,7 @@ static void service_og2k_100p(const PilotApi *api) {
         if (!VMOD_STOCK_BOOT_DIAGNOSTIC)
             (void)save_config_mode(api, cur_mode);
         if (do_toast)
-            show_toast("2K 100p bitrate: patch failed", 3000u);
+            show_toast((vmode_german() ? "2K 100p: Bitraten-Patch fehlgeschlagen" : "2K 100p bitrate: patch failed"), 3000u);
     }
 }
 static PilotUiOption g_vmode_options[] = {
@@ -4341,9 +4360,21 @@ static const PilotUiOptionText kVmodeMenuZh[5] = {
     { .label = "原生格式菜单",  .choices = kNativeMenuChoicesZh },
 };
 
-static const PilotUiLangTexts kVmodeLangs[2] = {
+static const char *const kNrChoicesDe[] = {"Standard", "Aus"};
+static const char *const kNativeMenuChoicesDe[] = {"Aus", "Ein"};
+
+static const PilotUiOptionText kVmodeMenuDe[5] = {
+    { .label = "Videomodus",           .choices = kModeNamesDe },
+    { .label = "Bitrate 2K 100p",      .choices = kOg2k100pChoices },
+    { .label = "Zeitliche Rauschred.", .choices = kNrChoicesDe },
+    { .label = "Räumliche Rauschred.", .choices = kNrChoicesDe },
+    { .label = "Sony-Formatmenü",      .choices = kNativeMenuChoicesDe },
+};
+
+static const PilotUiLangTexts kVmodeLangs[] = {
     { .language = "en", .items = kVmodeMenuEn, .item_count = 5u },
     { .language = "zh", .items = kVmodeMenuZh, .item_count = 5u },
+    { .language = "de", .items = kVmodeMenuDe, .item_count = 5u },
 };
 
 /* Only the Video Modes worker accesses CP. Off expires on leaving Movie. */
@@ -4384,12 +4415,13 @@ static void service_nr(const PilotApi *api, int stopping) {
                  "VMOD_NR request=%d movie=%u target=%d owned=%d status=%d time=1 space=2",
                  request, sm, off, owned, (int)rc);
         pm_emit_log(api, msg);
-        if (rc) show_toast(owned ? "NR: restore failed, restart" :
-                                   "NR: check failed, reset to Stock", 4000u);
-        else if (request && !off) show_toast("NR: Stock (Movie only)", 2500u);
+        if (rc) show_toast(owned ? (vmode_german() ? "NR: Wiederherstellung fehlgeschlagen, neu starten" : "NR: restore failed, restart") :
+                                   (vmode_german() ? "NR: Pruefung fehlgeschlagen, Standard aktiv" : "NR: check failed, reset to Stock"), 4000u);
+        else if (request && !off) show_toast((vmode_german() ? "NR: Standard (nur im Filmmodus)" : "NR: Stock (Movie only)"), 2500u);
         else {
-            snprintf(msg, sizeof(msg), "Temporal: %s / Spatial: %s",
-                     nr_choices[!!(off & NR_TIME)], nr_choices[!!(off & NR_SPACE)]);
+            const char *const *labels = vmode_german() ? kNrChoicesDe : nr_choices;
+            snprintf(msg, sizeof(msg), (vmode_german() ? "Zeitlich: %s / Raeumlich: %s" : "Temporal: %s / Spatial: %s"),
+                     labels[!!(off & NR_TIME)], labels[!!(off & NR_SPACE)]);
             show_toast(msg, 2000u);
         }
     }
@@ -4533,7 +4565,7 @@ static int reapply_mode_after_wake(const PilotApi *api, int cur) {
         block_mode_switches(api);
     } else {
         char toast[96];
-        snprintf(toast, sizeof(toast), "Video Mode: %s", kModeNames[cur]);
+        snprintf(toast, sizeof(toast), (vmode_german() ? "Videomodus: %s" : "Video Mode: %s"), vmode_display_name(cur));
         show_toast(toast, 4000u);
     }
     return 1;
@@ -4770,7 +4802,7 @@ static void *vmode_worker(void *unused) {
         service_og2k_100p(api);
         service_nr(api, 0);
         if (__atomic_exchange_n(&g_pending_sq_toast, 0, __ATOMIC_ACQ_REL))
-            show_toast("Video Mode: reverted to Stock (S&Q)", 4000u);
+            show_toast((vmode_german() ? "Videomodus: Standard wiederhergestellt (S&Q)" : "Video Mode: reverted to Stock (S&Q)"), 4000u);
         if (__atomic_exchange_n(&g_pending_movie_disp_setup, 0, __ATOMIC_ACQ_REL)) {
             pthread_mutex_lock(&g_state_lock);
             int cur_mode = g_applied_mode;
@@ -4854,7 +4886,7 @@ static void *vmode_worker(void *unused) {
                     if (is_sq_context(api, &sm, &em)) {
                         snprintf(line, sizeof(line), "VMOD_FOREIGN_REVERT sm=%u em=%u active=%d", sm, em, active);
                         pm_emit_log(api, line);
-                        show_toast("Video Mode: reverted to Stock (S&Q)", 4000u);
+                        show_toast((vmode_german() ? "Videomodus: Standard wiederhergestellt (S&Q)" : "Video Mode: reverted to Stock (S&Q)"), 4000u);
                         pthread_mutex_lock(&g_state_lock);
                         g_desired_mode = VMODE_STOCK;
                         g_vmode_options[0].value = VMODE_STOCK;
@@ -4926,7 +4958,7 @@ static void *vmode_worker(void *unused) {
                      "VMOD_DIAG_SWITCH result=not_ready target=%d reason=%s config=preserved",
                      target, diag_rejection);
             pm_emit_log(api, line);
-            show_toast("Video Mode: enter Movie, wait for live view, then reselect", 4000u);
+            show_toast((vmode_german() ? "Filmmodus: Livebild abwarten, dann erneut waehlen" : "Video Mode: enter Movie, wait for live view, then reselect"), 4000u);
             result = SWITCH_FAILED;
         } else {
             vmod_rec_block_enter();
@@ -4934,7 +4966,7 @@ static void *vmode_worker(void *unused) {
             usleep(80000); /* Allow native 0x2A7 picker to close before showing 0x260 busy */
             {
                 char busy[128];
-                snprintf(busy, sizeof(busy), "Switching to %s...\nPlease wait", kModeNames[target]);
+                snprintf(busy, sizeof(busy), (vmode_german() ? "Wechsel zu %s...\nBitte warten" : "Switching to %s...\nPlease wait"), vmode_display_name(target));
                 (void)pilot_ui_show_busy(busy);
             }
             result = switch_mode(api, cur, target, 0, 0);

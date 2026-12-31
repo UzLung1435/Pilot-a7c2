@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #include "cp_still_layout.h"
+#include "cp_mlut_look.h"
 
 extern uint32_t cp_tz_state[];
 extern uint32_t cp_still_ctrl[];
@@ -92,10 +93,11 @@ uint32_t tz_xfer_hook(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3,
 
     volatile uint32_t *vc = (volatile uint32_t *)CP_VFX_CTRL_VA;
     uint32_t hw_en = (vc[0] | vc[1] | vc[2] | vc[3]) & 0x200000u;
+    uint32_t look = cp_mlut_look(&shm[0xE58u / 4u]);
     uint32_t lut_seq = shm[0x420u / 4u];
 
     if (st->w[3] != hnd || st->w[4] != l3d_lo || st->w[5] != reg_lo ||
-        st->w[14] != lut_seq || !hw_en) {
+        st->w[14] != lut_seq || st->w[CP_TZ_LAST_LOOK] != look || !hw_en) {
         tz_clk_en();
         if (st->w[3] == hnd) {
             st->w[11] = ((fn_pre_post_t)FW_MLUT_POST)(&hnd);
@@ -112,7 +114,7 @@ uint32_t tz_xfer_hook(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3,
         st->w[7] = 0xFFFFFFFFu;
         dsb_sy();
 
-        uint32_t u3d_rc = ((fn_u3d_t)FW_MLUT_UPDATE3D)(&l3d_d, &reg_d, 6u,
+        uint32_t u3d_rc = ((fn_u3d_t)FW_MLUT_UPDATE3D)(&l3d_d, &reg_d, look,
                                                        (const void *)tz_mlut_cb, &hnd);
         st->w[9] = u3d_rc;
         if (u3d_rc != 0u)
@@ -133,6 +135,7 @@ uint32_t tz_xfer_hook(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3,
         st->w[4] = l3d_lo;
         st->w[5] = reg_lo;
         st->w[14] = lut_seq;
+        st->w[CP_TZ_LAST_LOOK] = look;
         st->w[15]++;
     } else {
         st->w[13] |= 1u;

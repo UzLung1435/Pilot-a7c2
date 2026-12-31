@@ -6,7 +6,7 @@
 #include "targets/a6700_fn.h"
 #include "localization.h"
 
-PILOT_MODULE_META("menu_ui", "0.6.0", "ui_registry=1")
+PILOT_MODULE_META("menu_ui", "0.6.0", "ui_registry=1 internal=1")
 
 #include <dlfcn.h>
 #include <link.h>
@@ -986,10 +986,22 @@ static const PilotUiOptionText k_menu_ui_zh_texts[2] = {
 #endif
 };
 
+static const PilotUiOptionText k_menu_ui_de_texts[2] = {
+    { .label = "Sprache", .choices = k_pilot_lang_names },
+#ifdef PILOT_MENU_DEBUG_FILL
+    { .label = "Test: 64 Module anzeigen" },
+#endif
+};
+
 static const PilotUiLangTexts k_menu_ui_langs[PILOT_LANG_COUNT] = {
     [PILOT_LANG_EN] = {
         .language = "en",
         .items = k_menu_ui_en_texts,
+        .item_count = MENU_OPTION_COUNT,
+    },
+    [PILOT_LANG_DE] = {
+        .language = "de",
+        .items = k_menu_ui_de_texts,
         .item_count = MENU_OPTION_COUNT,
     },
     [PILOT_LANG_ZH] = {
@@ -1026,6 +1038,9 @@ static void refresh_all_ui_language(void)
     menu_sync_test_lang();
     const PilotUiRegistryOps *ops = reg_active_ops();
     const PilotMenuStrings *s = ui_str();
+    g_version_components[1].label = g_menu_lang == PILOT_LANG_DE
+        ? "Pilot lädt Kameraerweiterungen\nautomatisch in den Arbeitsspeicher.\nKeine Jiritsu-USB-Verbindung nötig."
+        : PILOT_UI_DESC_STRING;
     g_pilot_version_page.title = s->version_title;
     g_manifest_error_page.title = s->manifest_error_title;
     g_manifest_error_components[0].label = s->manifest_error_desc;

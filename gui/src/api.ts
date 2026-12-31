@@ -6,12 +6,15 @@ import type {
   CameraDevice,
   CommunityCatalog,
   FilterCatalog,
+  GlobalAnnouncement,
   GuiUpdateInfo,
   InstalledFilterItem,
   PatchLogEvent,
   PatchOverview,
   PatchRunResult,
+  PilotDsoUpdateInfo,
   PilotModuleItem,
+  ReleaseNotesInfo,
   SdCardInfo,
   ServiceDriverStatus,
 } from "./types";
@@ -119,6 +122,26 @@ export async function runUipcAction(
 
 export async function syncLatestPilotDso(modelId?: string): Promise<PatchRunResult> {
   return invoke<PatchRunResult>("sync_latest_pilot_dso", { modelId: modelId ?? null });
+}
+
+export async function checkPilotDsoUpdate(modelId?: string): Promise<PilotDsoUpdateInfo> {
+  return invoke<PilotDsoUpdateInfo>("check_pilot_dso_update", { modelId: modelId ?? null });
+}
+
+export async function fetchGlobalAnnouncement(): Promise<GlobalAnnouncement | null> {
+  return invoke<GlobalAnnouncement | null>("fetch_global_announcement");
+}
+
+export async function fetchReleaseNotes(
+  repoUrl: string,
+  releaseTag?: string,
+  releasesUrl?: string
+): Promise<ReleaseNotesInfo> {
+  return invoke<ReleaseNotesInfo>("fetch_release_notes", {
+    repoUrl,
+    releaseTag: releaseTag ?? null,
+    releasesUrl: releasesUrl ?? null,
+  });
 }
 
 export async function onPatchLog(

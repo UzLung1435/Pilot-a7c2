@@ -22,6 +22,13 @@ const char pilot_module_model_a7c2[] = "a7c2";
 
 static pthread_mutex_t g_init_lock = PTHREAD_MUTEX_INITIALIZER;
 static int g_started;
+static int g_hooks_ready;
+
+__attribute__((visibility("default")))
+int pilot_canvas_hooks_ready_v1(void)
+{
+    return __atomic_load_n(&g_hooks_ready, __ATOMIC_ACQUIRE);
+}
 
 static void *worker(void *arg)
 {
@@ -48,6 +55,7 @@ static void *worker(void *arg)
     (void)canvas_install_touch_hook();
     (void)canvas_install_disp_hook();
     (void)canvas_install_frame_hook();
+    __atomic_store_n(&g_hooks_ready, 1, __ATOMIC_RELEASE);
 
     /* Sample focal length at ~30 Hz (33ms, 1x 4B DMA), live OPD 2D RGBY
      * scope at ~10 Hz (100ms, 3x 4KB DMA), and UPM telemetry at ~1 Hz

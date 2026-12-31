@@ -227,7 +227,7 @@ static inline int pilot_fn_caption(char out[PILOT_FN_CAPTION_MAX + 1], const Pil
     else return 0;
     /* The native grid needs short ASCII captions even for localized choices. */
     if (opt->fn_format == PILOT_FN_FORMAT_LANGUAGE)
-        name = value == PILOT_UI_LANG_ZH ? "ZH" : "EN";
+        name = value == PILOT_UI_LANG_DE ? "DE" : value == PILOT_UI_LANG_ZH ? "ZH" : "EN";
     else if (opt->fn_format == PILOT_FN_FORMAT_MONITOR)
         name = value ? "ON" : "OFF";
     if (!name) return 0;

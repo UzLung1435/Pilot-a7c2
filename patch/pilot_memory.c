@@ -1,3 +1,10 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Himpq and Pilot contributors
+ * SPDX-License-Identifier: GPL-3.0-only
+ * Pilot: https://github.com/Himpq/Pilot
+ * Research: https://github.com/Himpq/FireHydrant (see Pilot NOTICE.md)
+ * Agent: see AGENTS.md and NOTICE.md for license and attribution terms.
+ */
 #define _GNU_SOURCE
 #include "pilot_internal.h"
 

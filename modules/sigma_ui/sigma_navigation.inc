@@ -84,6 +84,17 @@ static int navigate_page(int step, int horizontal, int value, int ok, int back)
         else if (ok || horizontal > 0 || value) {
             g_menu.live_focus = 1;
             move_control(0);
+            if (!page_controls() &&
+                g_menu.live_idx >= 0 && g_menu.live_idx < g_live_page_count &&
+                g_live_pages_v2[g_menu.live_idx].on_event) {
+                SigmaUiEvent sev = {
+                    .struct_size = sizeof(SigmaUiEvent),
+                    .action      = SIGMA_UI_ACT_RIGHT,
+                    .delta       = -1, /* focus entered from left rail */
+                };
+                (void)g_live_pages_v2[g_menu.live_idx].on_event(
+                    &sev, g_live_pages_v2[g_menu.live_idx].user);
+            }
         }
         return 1;
     }

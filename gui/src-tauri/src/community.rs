@@ -634,9 +634,473 @@ pub fn download_and_install_module(
     Ok(items)
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReleaseNotesInfo {
+    pub title: String,
+    pub tag: String,
+    pub published_at: String,
+    pub body: String,
+    pub html_url: String,
+    pub prerelease: bool,
+    pub author: String,
+}
+
+fn parse_github_owner_repo(url: &str) -> Option<(String, String)> {
+    let trimmed = url.trim();
+    let rest = trimmed
+        .strip_prefix("https://github.com/")
+        .or_else(|| trimmed.strip_prefix("http://github.com/"))?;
+    let mut parts = rest.split('/').filter(|s| !s.is_empty());
+    let owner = parts.next()?.to_string();
+    let repo = parts.next()?.trim_end_matches(".git").to_string();
+    if owner.is_empty() || repo.is_empty() {
+        return None;
+    }
+    Some((owner, repo))
+}
+
+fn extract_tag_from_releases_url(url: &str) -> Option<String> {
+    let idx = url.find("/releases/tag/")?;
+    let rest = &url[idx + "/releases/tag/".len()..];
+    let tag = rest.split(['?', '#', '/']).next()?.trim();
+    if tag.is_empty() {
+        None
+    } else {
+        Some(tag.to_string())
+    }
+}
+
+fn decode_html_entities(s: &str) -> String {
+    s.replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&#x27;", "'")
+        .replace("&nbsp;", " ")
+}
+
+fn html_to_plain_text(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let bytes = html.as_bytes();
+    let mut i = 0;
+    let mut in_pre = false;
+    let mut pending_href: Option<String> = None;
+    let mut link_text = String::new();
+
+    while i < bytes.len() {
+        if bytes[i] == b'<' {
+            if let Some(end) = html[i..].find('>') {
+                let tag_raw = html[i + 1..i + end].trim();
+                let tag_lower = tag_raw.to_ascii_lowercase();
+                let is_closing = tag_lower.starts_with('/');
+                let tag_name = tag_lower
+                    .trim_start_matches('/')
+                    .split(|c: char| c.is_whitespace() || c == '/')
+                    .next()
+                    .unwrap_or("");
+                match tag_name {
+                    "br" => out.push('\n'),
+                    "hr" => out.push_str("\n---\n"),
+                    "img" => {
+                        if let Some(spos) = tag_raw.find("src=\"") {
+                            let sstart = spos + "src=\"".len();
+                            if let Some(send) = tag_raw[sstart..].find('"') {
+                                let src = &tag_raw[sstart..sstart + send];
+                                if src.starts_with("http") {
+                                    let alt = tag_raw
+                                        .find("alt=\"")
+                                        .and_then(|ap| {
+                                            let astart = ap + "alt=\"".len();
+                                            tag_raw[astart..].find('"').map(|ae| &tag_raw[astart..astart + ae])
+                                        })
+                                        .unwrap_or("");
+                                    out.push_str("\n![");
+                                    out.push_str(alt);
+                                    out.push_str("](");
+                                    out.push_str(src);
+                                    out.push_str(")\n");
+                                }
+                            }
+                        }
+                    }
+                    "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+                        if is_closing {
+                            out.push_str("\n\n");
+                        } else {
+                            if !out.is_empty() && !out.ends_with('\n') {
+                                out.push('\n');
+                            }
+                            let level = tag_name[1..].parse::<usize>().unwrap_or(3).clamp(1, 6);
+                            for _ in 0..level {
+                                out.push('#');
+                            }
+                            out.push(' ');
+                        }
+                    }
+                    "strong" | "b" => {
+                        if !in_pre {
+                            out.push_str("**");
+                        }
+                    }
+                    "em" | "i" => {
+                        if !in_pre {
+                            out.push('*');
+                        }
+                    }
+                    "del" | "s" => {
+                        if !in_pre {
+                            out.push_str("~~");
+                        }
+                    }
+                    "pre" => {
+                        if is_closing {
+                            in_pre = false;
+                            if !out.ends_with('\n') {
+                                out.push('\n');
+                            }
+                            out.push_str("```\n\n");
+                        } else {
+                            in_pre = true;
+                            if !out.is_empty() && !out.ends_with('\n') {
+                                out.push('\n');
+                            }
+                            out.push_str("```\n");
+                        }
+                    }
+                    "code" => {
+                        if !in_pre {
+                            out.push('`');
+                        }
+                    }
+                    "a" => {
+                        if is_closing {
+                            if let Some(href) = pending_href.take() {
+                                let label = link_text.trim().to_string();
+                                link_text.clear();
+                                if !label.is_empty() && href.starts_with("http") {
+                                    out.push('[');
+                                    out.push_str(&label);
+                                    out.push_str("](");
+                                    out.push_str(&href);
+                                    out.push(')');
+                                } else {
+                                    out.push_str(&label);
+                                }
+                            }
+                        } else if let Some(hpos) = tag_raw.find("href=\"") {
+                            let hstart = hpos + "href=\"".len();
+                            if let Some(hend) = tag_raw[hstart..].find('"') {
+                                pending_href = Some(tag_raw[hstart..hstart + hend].to_string());
+                                link_text.clear();
+                            }
+                        }
+                    }
+                    "blockquote" => {
+                        if is_closing {
+                            out.push_str("\n\n");
+                        } else {
+                            if !out.is_empty() && !out.ends_with('\n') {
+                                out.push('\n');
+                            }
+                            out.push_str("> ");
+                        }
+                    }
+                    "p" | "div" | "tr" => {
+                        if is_closing {
+                            if !out.ends_with("\n\n") {
+                                out.push('\n');
+                            }
+                            if tag_name == "p" {
+                                out.push('\n');
+                            }
+                        }
+                    }
+                    "li" => {
+                        if is_closing {
+                            if !out.ends_with('\n') {
+                                out.push('\n');
+                            }
+                        } else {
+                            if !out.is_empty() && !out.ends_with('\n') {
+                                out.push('\n');
+                            }
+                            out.push_str("- ");
+                        }
+                    }
+                    "ul" | "ol" => {
+                        if is_closing && !out.ends_with("\n\n") {
+                            out.push('\n');
+                        }
+                    }
+                    _ => {}
+                }
+                i += end + 1;
+                continue;
+            }
+        }
+        let ch = html[i..].chars().next().unwrap();
+        if pending_href.is_some() {
+            link_text.push(ch);
+        } else {
+            out.push(ch);
+        }
+        i += ch.len_utf8();
+    }
+    let decoded = decode_html_entities(&out);
+    let mut cleaned = String::with_capacity(decoded.len());
+    let mut blank_run = 0usize;
+    for line in decoded.lines() {
+        let trimmed = line.trim_end();
+        if trimmed.trim().is_empty() {
+            blank_run += 1;
+            if blank_run <= 1 && !cleaned.is_empty() {
+                cleaned.push('\n');
+            }
+        } else {
+            blank_run = 0;
+            cleaned.push_str(trimmed);
+            cleaned.push('\n');
+        }
+    }
+    cleaned.trim().to_string()
+}
+
+fn extract_div_inner_by_class(html: &str, class_needle: &str) -> Option<String> {
+    let mut search_from = 0;
+    while let Some(pos) = html[search_from..].find("<div") {
+        let start = search_from + pos;
+        let open_end = html[start..].find('>')? + start;
+        let open_tag = &html[start..=open_end];
+        if open_tag.contains(class_needle) {
+            let content_start = open_end + 1;
+            let mut depth: i32 = 1;
+            let mut cursor = content_start;
+            while cursor < html.len() && depth > 0 {
+                let next_open = html[cursor..].find("<div").map(|o| cursor + o);
+                let next_close = html[cursor..].find("</div>").map(|c| cursor + c);
+                match (next_open, next_close) {
+                    (Some(o), Some(c)) if o < c => {
+                        depth += 1;
+                        cursor = o + 4;
+                    }
+                    (_, Some(c)) => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return Some(html[content_start..c].to_string());
+                        }
+                        cursor = c + 6;
+                    }
+                    _ => break,
+                }
+            }
+        }
+        search_from = open_end + 1;
+    }
+    None
+}
+
+fn extract_release_from_html(
+    html: &str,
+    fallback_tag: &str,
+    html_url: &str,
+) -> Option<ReleaseNotesInfo> {
+    let body_html = extract_div_inner_by_class(html, "markdown-body")?;
+    let body = html_to_plain_text(&body_html);
+
+    let title = html
+        .find("<h1")
+        .and_then(|s| {
+            let gt = html[s..].find('>')? + s;
+            let end = html[gt + 1..].find("</h1>")? + gt + 1;
+            let t = html_to_plain_text(&html[gt + 1..end]);
+            if t.is_empty() { None } else { Some(t) }
+        })
+        .unwrap_or_else(|| fallback_tag.to_string());
+
+    let published_at = html
+        .find("<relative-time")
+        .and_then(|s| {
+            let gt = html[s..].find('>')? + s;
+            let tag = &html[s..=gt];
+            let dt = tag.find("datetime=\"")? + "datetime=\"".len();
+            let end = tag[dt..].find('"')? + dt;
+            Some(tag[dt..end].to_string())
+        })
+        .unwrap_or_default();
+
+    let prerelease = html.contains("Pre-release");
+    Some(ReleaseNotesInfo {
+        title,
+        tag: fallback_tag.to_string(),
+        published_at,
+        body,
+        html_url: html_url.to_string(),
+        prerelease,
+        author: String::new(),
+    })
+}
+
+pub fn fetch_release_notes(
+    repo_url: &str,
+    release_tag: Option<&str>,
+    releases_url: Option<&str>,
+) -> Result<ReleaseNotesInfo, String> {
+    let (owner, repo) = releases_url
+        .and_then(parse_github_owner_repo)
+        .or_else(|| parse_github_owner_repo(repo_url))
+        .ok_or_else(|| "无法从仓库地址解析 GitHub owner/repo".to_string())?;
+
+    let tag = release_tag
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| releases_url.and_then(extract_tag_from_releases_url));
+
+    let api_url = match &tag {
+        Some(t) => format!("https://api.github.com/repos/{owner}/{repo}/releases/tags/{t}"),
+        None => format!("https://api.github.com/repos/{owner}/{repo}/releases/latest"),
+    };
+    let web_url = match &tag {
+        Some(t) => format!("https://github.com/{owner}/{repo}/releases/tag/{t}"),
+        None => format!("https://github.com/{owner}/{repo}/releases/latest"),
+    };
+
+    #[cfg(target_os = "windows")]
+    let curl_bin = "curl.exe";
+    #[cfg(not(target_os = "windows"))]
+    let curl_bin = "curl";
+
+    let mut cmd = Command::new(curl_bin);
+    cmd.args([
+        "-fsSL",
+        "--connect-timeout",
+        "8",
+        "--max-time",
+        "15",
+        "-H",
+        "Accept: application/vnd.github+json",
+        "-H",
+        "User-Agent: Pilot-Manager",
+        &api_url,
+    ])
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+
+    let out = cmd
+        .output()
+        .map_err(|e| format!("启动 {curl_bin} 失败: {e}"))?;
+    if out.status.success() {
+        if let Ok(doc) = serde_json::from_slice::<serde_json::Value>(&out.stdout) {
+            let tag_name = doc
+                .get("tag_name")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string();
+            let title = doc
+                .get("name")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| tag_name.clone());
+            let published_at = doc
+                .get("published_at")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string();
+            let body = doc
+                .get("body")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string();
+            let html_url = doc
+                .get("html_url")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+                .unwrap_or_else(|| web_url.clone());
+            let prerelease = doc
+                .get("prerelease")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let author = doc
+                .get("author")
+                .and_then(|a| a.get("login"))
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string();
+
+            return Ok(ReleaseNotesInfo {
+                title,
+                tag: tag_name,
+                published_at,
+                body,
+                html_url,
+                prerelease,
+                author,
+            });
+        }
+    }
+
+    // Fallback: fetch public GitHub release HTML page (no 60/hr API rate limit).
+    let mut web_cmd = Command::new(curl_bin);
+    web_cmd
+        .args([
+            "-fsSL",
+            "--connect-timeout",
+            "10",
+            "--max-time",
+            "20",
+            "-H",
+            "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) Pilot-Manager",
+            &web_url,
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(target_os = "windows")]
+    web_cmd.creation_flags(CREATE_NO_WINDOW);
+
+    let web_out = web_cmd
+        .output()
+        .map_err(|e| format!("启动 {curl_bin} 失败: {e}"))?;
+    if !web_out.status.success() {
+        let api_err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let web_err = String::from_utf8_lossy(&web_out.stderr).trim().to_string();
+        return Err(format!("获取 Release 失败 ({api_err} / {web_err})"));
+    }
+
+    let html = String::from_utf8_lossy(&web_out.stdout);
+    extract_release_from_html(&html, tag.as_deref().unwrap_or(""), &web_url)
+        .ok_or_else(|| "已访问 Release 页面，但未解析到更新说明正文".to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_github_repo_and_release_tag() {
+        assert_eq!(
+            parse_github_owner_repo("https://github.com/Himpq/Pilot/tree/main/modules/sdb"),
+            Some(("Himpq".to_string(), "Pilot".to_string()))
+        );
+        assert_eq!(
+            extract_tag_from_releases_url(
+                "https://github.com/Himpq/Pilot/releases/tag/sdb-v0.1.3"
+            ),
+            Some("sdb-v0.1.3".to_string())
+        );
+        let sample_html = r#"<html><h1 class="d-inline">v1.0.0 Release</h1><relative-time datetime="2026-12-08T05:15:42Z"></relative-time><div class="markdown-body my-3"><p>Hello &amp; world</p><ul><li>Item 1</li><li>Item 2</li></ul></div></html>"#;
+        let info = extract_release_from_html(sample_html, "v1.0.0", "https://github.com/a/b/releases/tag/v1.0.0").unwrap();
+        assert_eq!(info.title, "v1.0.0 Release");
+        assert_eq!(info.published_at, "2026-12-08T05:15:42Z");
+        assert!(info.body.contains("Hello & world"));
+        assert!(info.body.contains("- Item 1"));
+    }
 
     #[test]
     fn parses_official_entry_with_and_without_compat() {

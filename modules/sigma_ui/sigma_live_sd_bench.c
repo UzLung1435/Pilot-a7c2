@@ -123,7 +123,7 @@ static void *sd_bench_worker(void *arg)
         pthread_mutex_lock(&g_bench.lock);
         g_bench.state = BENCH_STATE_ERROR;
         snprintf(g_bench.err_msg, sizeof(g_bench.err_msg), "%s",
-                 sigma_tr("Fsys API not found", "未找到 Fsys 接口"));
+                 sigma_tr("Fsys API not found", "未找到 Fsys 接口", "Fsys-API fehlt"));
         g_bench.dirty = 1;
         pthread_mutex_unlock(&g_bench.lock);
         return NULL;
@@ -134,7 +134,7 @@ static void *sd_bench_worker(void *arg)
         pthread_mutex_lock(&g_bench.lock);
         g_bench.state = BENCH_STATE_ERROR;
         snprintf(g_bench.err_msg, sizeof(g_bench.err_msg), "%s",
-                 sigma_tr("Buffer alloc failed", "测试缓存内存分配失败"));
+                 sigma_tr("Buffer alloc failed", "测试缓存内存分配失败", "Puffer nicht verfügbar"));
         g_bench.dirty = 1;
         pthread_mutex_unlock(&g_bench.lock);
         return NULL;
@@ -168,7 +168,7 @@ static void *sd_bench_worker(void *arg)
         pthread_mutex_lock(&g_bench.lock);
         g_bench.state = BENCH_STATE_ERROR;
         snprintf(g_bench.err_msg, sizeof(g_bench.err_msg),
-                 sigma_tr("Open test file failed (%d)", "打开测试文件失败 (%d)"), open_rc);
+                 sigma_tr("Open test file failed (%d)", "打开测试文件失败 (%d)", "Testdatei nicht geöffnet (%d)"), open_rc);
         g_bench.dirty = 1;
         pthread_mutex_unlock(&g_bench.lock);
         return NULL;
@@ -206,7 +206,7 @@ static void *sd_bench_worker(void *arg)
         if (wr != (int)BENCH_CHUNK_BYTES) {
             err_flag = 1;
             snprintf(err_msg, sizeof(err_msg),
-                 sigma_tr("Write error or card full (rc=%d)", "写入中断或卡已满 (rc=%d)"), wr);
+                 sigma_tr("Write error or card full (rc=%d)", "写入中断或卡已满 (rc=%d)", "Schreibfehler/Karte voll (rc=%d)"), wr);
             break;
         }
 
@@ -301,7 +301,7 @@ static void sd_bench_start(void)
             pthread_mutex_lock(&g_bench.lock);
             g_bench.state = BENCH_STATE_ERROR;
             snprintf(g_bench.err_msg, sizeof(g_bench.err_msg), "%s",
-                 sigma_tr("Failed to start bench thread", "无法创建测速线程"));
+                 sigma_tr("Failed to start bench thread", "无法创建测速线程", "Teststart fehlgeschlagen"));
             g_bench.dirty = 1;
             pthread_mutex_unlock(&g_bench.lock);
         }
@@ -406,7 +406,7 @@ static void sd_bench_on_render(const SigmaUiDrawCtx *ctx, const SigmaUiDrawOps *
     }
 
     char drv[32];
-    snprintf(drv, sizeof(drv), sigma_tr("Target %s", "目标 %s"), snap.drive_label);
+    snprintf(drv, sizeof(drv), sigma_tr("Target %s", "目标 %s", "Ziel %s"), snap.drive_label);
     int dw = sigma_text_width_aa(drv, &g_sigma_font_18, 0);
     sigma_argb_draw_text_aa(fb, fw, fh, ix + iw - dw, pill_y + 27,
                             drv, &g_sigma_font_18, 0, COL_TEXT_SUB);
@@ -418,8 +418,8 @@ static void sd_bench_on_render(const SigmaUiDrawCtx *ctx, const SigmaUiDrawOps *
     sigma_argb_fill_rect(fb, fw, fh, ix, row2_y, hero_w, row2_h, COL_TILE_SEL);
     sigma_argb_stroke_rect(fb, fw, fh, ix, row2_y, hero_w, row2_h, 1, COL_CARD_BORDER);
     const char *hero_cap = (snap.state == BENCH_STATE_RUNNING)
-                               ? sigma_tr("Writing", "实时写入")
-                               : sigma_tr("Seq Write", "顺序写入");
+                               ? sigma_tr("Writing", "实时写入", "Schreiben")
+                               : sigma_tr("Seq Write", "顺序写入", "Seq. Schreiben");
     sigma_argb_draw_text_aa(fb, fw, fh, ix + 10, row2_y + 21,
                             hero_cap, &g_sigma_font_18, 0, COL_TEXT_SUB);
     char hero_val[24];
@@ -438,11 +438,11 @@ static void sd_bench_on_render(const SigmaUiDrawCtx *ctx, const SigmaUiDrawOps *
     int tile_gap = 6;
     int tile_w = (iw - hero_w - 8 - tile_gap * 2) / 3;
     draw_stat_tile(fb, fw, fh, tile_x0, row2_y, tile_w, row2_h,
-                   sigma_tr("Avg", "平均"), snap.avg_mbps, COL_TEXT_HI);
+                   sigma_tr("Avg", "平均", "Mittel"), snap.avg_mbps, COL_TEXT_HI);
     draw_stat_tile(fb, fw, fh, tile_x0 + tile_w + tile_gap, row2_y, tile_w, row2_h,
-                   sigma_tr("Min", "最低"), snap.min_mbps, speed_color_rgb(snap.min_mbps));
+                   sigma_tr("Min", "最低", "Min."), snap.min_mbps, speed_color_rgb(snap.min_mbps));
     draw_stat_tile(fb, fw, fh, tile_x0 + (tile_w + tile_gap) * 2, row2_y, tile_w, row2_h,
-                   sigma_tr("Peak", "峰值"), snap.max_mbps, COL_ACCENT_RGB);
+                   sigma_tr("Peak", "峰值", "Max."), snap.max_mbps, COL_ACCENT_RGB);
 
     /* Row 3: Real-time Speed Chart */
     int chart_y = ctx->y + 136;
@@ -497,7 +497,7 @@ static void sd_bench_on_render(const SigmaUiDrawCtx *ctx, const SigmaUiDrawOps *
             sigma_argb_fill_rect(fb, fw, fh, bx, by, bar_w, 2, 0xFFEEF4F8u);
         }
     } else {
-        const char *hint = sigma_tr("Select size, then start", "选择容量后，点击开始测速");
+        const char *hint = sigma_tr("Select size, then start", "选择容量后，点击开始测速", "Größe wählen, dann starten");
         int hw = sigma_text_width_aa(hint, &g_sigma_font_18, 0);
         sigma_argb_draw_text_aa(fb, fw, fh,
                                 plot_x + (plot_w - hw) / 2,
@@ -519,37 +519,37 @@ static void sd_bench_on_render(const SigmaUiDrawCtx *ctx, const SigmaUiDrawOps *
     uint32_t scol = COL_TEXT_MID;
     if (snap.state == BENCH_STATE_RUNNING) {
         snprintf(status, sizeof(status),
-                 sigma_tr("Writing %u / %u MB · Do not remove card", "正在写入 %u / %u MB · 切勿拔卡"),
+                 sigma_tr("Writing %u / %u MB · Do not remove card", "正在写入 %u / %u MB · 切勿拔卡", "Schreibe %u / %u MB · Karte nicht entnehmen"),
                  snap.written_mb, snap.total_mb);
         scol = COL_TEXT_HI;
     } else if (snap.state == BENCH_STATE_DONE) {
-        const char *grade = sigma_tr("Below V30 (may drop frames)", "低于 V30 (高码率可能掉帧)");
+        const char *grade = sigma_tr("Below V30 (may drop frames)", "低于 V30 (高码率可能掉帧)", "Unter V30: Aussetzer möglich");
         scol = COL_BAD_RGB;
         if (snap.min_mbps >= 90.0f) {
-            grade = sigma_tr("V90 OK (all bitrates)", "稳过 V90 (全规格高码率)");
+            grade = sigma_tr("V90 OK (all bitrates)", "稳过 V90 (全规格高码率)", "V90 OK (alle Bitraten)");
             scol = COL_GOOD_RGB;
         } else if (snap.min_mbps >= 60.0f) {
-            grade = sigma_tr("V60 OK (4K/400Mbps)", "稳过 V60 (4K/400Mbps)");
+            grade = sigma_tr("V60 OK (4K/400Mbps)", "稳过 V60 (4K/400Mbps)", "V60 OK (4K/400 Mbit/s)");
             scol = COL_GOOD_RGB;
         } else if (snap.min_mbps >= 30.0f) {
-            grade = sigma_tr("V30 OK (4K/200Mbps)", "稳过 V30 (常规 4K/200Mbps)");
+            grade = sigma_tr("V30 OK (4K/200Mbps)", "稳过 V30 (常规 4K/200Mbps)", "V30 OK (4K/200 Mbit/s)");
             scol = COL_WARN_RGB;
         }
         snprintf(status, sizeof(status),
-                 sigma_tr("Done · Min %.1f MB/s · %s", "完成 · 最低 %.1f MB/s · %s"),
+                 sigma_tr("Done · Min %.1f MB/s · %s", "完成 · 最低 %.1f MB/s · %s", "Fertig · Min. %.1f MB/s · %s"),
                  (double)snap.min_mbps, grade);
     } else if (snap.state == BENCH_STATE_ABORTED) {
         snprintf(status, sizeof(status), "%s",
-                 sigma_tr("Stopped · Temp file removed", "已手动停止 · 临时文件已清理"));
+                 sigma_tr("Stopped · Temp file removed", "已手动停止 · 临时文件已清理", "Gestoppt · Testdatei gelöscht"));
         scol = COL_WARN_RGB;
     } else if (snap.state == BENCH_STATE_ERROR) {
         snprintf(status, sizeof(status),
-                 sigma_tr("Failed: %s", "测速失败: %s"),
-                 snap.err_msg[0] ? snap.err_msg : sigma_tr("Unknown error", "未知错误"));
+                 sigma_tr("Failed: %s", "测速失败: %s", "Fehler: %s"),
+                 snap.err_msg[0] ? snap.err_msg : sigma_tr("Unknown error", "未知错误", "Unbekannter Fehler"));
         scol = COL_BAD_RGB;
     } else {
         snprintf(status, sizeof(status), "%s",
-                 sigma_tr("Dial: select   OK: start   Left: back", "拨轮选择   OK 确认   左键返回"));
+                 sigma_tr("Dial: select   OK: start   Left: back", "拨轮选择   OK 确认   左键返回", "Rad: wählen  OK: Start  Links: zurück"));
         scol = COL_TEXT_SUB;
     }
     sigma_argb_draw_text_aa(fb, fw, fh, ix, prog_y + 30, status,
@@ -562,14 +562,14 @@ static void sd_bench_on_render(const SigmaUiDrawCtx *ctx, const SigmaUiDrawOps *
     sigma_argb_draw_pill_aa(fb, fw, fh, ix, btn_y, btn_w, btn_h,
                             running ? COL_BAD_RGB : 0x303840u);
     const char *blbl = running
-                           ? sigma_tr("Stop", "停止测试")
-                           : sigma_tr("Start Bench", "开始测速");
+                           ? sigma_tr("Stop", "停止测试", "Stopp")
+                           : sigma_tr("Start Bench", "开始测速", "Test starten");
     int bw = sigma_text_width_aa(blbl, &g_sigma_font_24, 0);
     sigma_argb_draw_text_aa(fb, fw, fh, ix + (btn_w - bw) / 2, btn_y + 29,
                             blbl, &g_sigma_font_24, 0, 0xFFFFFFu);
 
     sigma_argb_draw_text_aa(fb, fw, fh, ix + btn_w + 18, btn_y + 27,
-                            sigma_tr("Temp file auto-removed when done", "完成后自动删除临时文件"),
+                            sigma_tr("Temp file auto-removed when done", "完成后自动删除临时文件", "Testdatei wird gelöscht"),
                             &g_sigma_font_18, 0, COL_TEXT_DIM);
 }
 

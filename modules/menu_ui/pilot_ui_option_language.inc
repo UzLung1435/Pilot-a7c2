@@ -7,52 +7,52 @@ typedef struct {
     const char *action_text;
 } PilotOptionText;
 
-typedef struct {
-    const char *opt_mode, *opt_src, *opt_lcd, *opt_evf, *opt_hdmi;
-    const char *mode_names[8];
-    const char *src_names[2];
-} DesqueezeOptionText;
+#include "../desqueeze/localization.h"
 
-static int option_text_matches(const char *text, const char *en, const char *zh)
+static int option_text_matches(const char *text, const char *en, const char *zh, const char *de)
 {
-    return text && (strcmp(text, en) == 0 || strcmp(text, zh) == 0);
+    return text && (strcmp(text, en) == 0 || strcmp(text, zh) == 0 || (de && strcmp(text, de) == 0));
 }
 
 static const char *const *option_localized_choices(const PilotUiOption *opt,
                                                     const char *const *en,
                                                     const char *const *zh,
+                                                    const char *const *de,
                                                     size_t count,
                                                     PilotMenuLang lang)
 {
     if (opt->kind != PILOT_UI_OPT_ENUM || !opt->choices || opt->choice_count != count)
         return NULL;
     for (size_t i = 0; i < count; ++i) {
-        if (!option_text_matches(opt->choices[i], en[i], zh[i]))
+        if (!option_text_matches(opt->choices[i], en[i], zh[i], de ? de[i] : NULL))
             return opt->choices;
     }
+    if (lang == PILOT_LANG_DE && de) return de;
     return lang == PILOT_LANG_ZH ? zh : en;
 }
 
 static PilotOptionText pilot_legacy_option_text(const char *module, const PilotUiOption *opt)
 {
-    const PilotMenuLang lang = g_menu_lang;
+    PilotMenuLang lang = g_menu_lang;
+    if ((unsigned)lang >= PILOT_LANG_COUNT) lang = PILOT_LANG_EN;
     PilotOptionText text = {opt->label, NULL, pilot_ui_action_text(opt)};
     if (opt->kind == PILOT_UI_OPT_ENUM)
         text.choices = opt->choices;
 
 #define LABEL(field) \
-    if (option_text_matches(opt->label, en->field, zh->field)) \
+    if (option_text_matches(opt->label, en->field, zh->field, de ? de->field : NULL)) \
         return (PilotOptionText){current->field, text.choices, text.action_text}
 #define ENUM(field, names) \
-    if (option_text_matches(opt->label, en->field, zh->field)) { \
+    if (option_text_matches(opt->label, en->field, zh->field, de ? de->field : NULL)) { \
         const char *const *localized = option_localized_choices( \
-            opt, en->names, zh->names, sizeof(en->names) / sizeof(en->names[0]), lang); \
+            opt, en->names, zh->names, de ? de->names : NULL, sizeof(en->names) / sizeof(en->names[0]), lang); \
         return (PilotOptionText){current->field, localized ? localized : text.choices, text.action_text}; \
     }
 
     if (strcmp(module, "pilot_canvas.so") == 0) {
         const PilotCanvasStrings *en = &k_canvas_strings[PILOT_LANG_EN];
         const PilotCanvasStrings *zh = &k_canvas_strings[PILOT_LANG_ZH];
+        const PilotCanvasStrings *de = &k_canvas_strings[PILOT_LANG_DE];
         const PilotCanvasStrings *current = &k_canvas_strings[lang];
         if (opt->kind == PILOT_UI_OPT_SUBMENU) {
             LABEL(menu_scope);
@@ -63,6 +63,7 @@ static PilotOptionText pilot_legacy_option_text(const char *module, const PilotU
         }
         ENUM(menu_focus_distance, onoff_choices);
         ENUM(opt_scope_mode, mode_choices);
+        ENUM(opt_scope_renderer, scope_renderer_choices);
         ENUM(opt_size, size_choices);
         LABEL(opt_gamma);
         ENUM(opt_wb_calib, wb_choices);
@@ -72,22 +73,10 @@ static PilotOptionText pilot_legacy_option_text(const char *module, const PilotU
         ENUM(opt_status_show, onoff_choices);
         ENUM(opt_disp_mode, disp_choices);
     } else if (strcmp(module, "pilot_desqueeze.so") == 0) {
-        static const DesqueezeOptionText strings[PILOT_LANG_COUNT] = {
-            [PILOT_LANG_EN] = {
-                "De-Squeeze", "Aspect Base", "Monitor (LCD)", "Viewfinder (EVF)",
-                "External (HDMI)",
-                { "Off", "1.33x", "1.3x", "1.5x", "1.6x", "1.8x", "2.0x (Crop)", "2.0x (Full)" },
-                { "16:9 (Normal)", "3:2 (OpenGate)" },
-            },
-            [PILOT_LANG_ZH] = {
-                "反挤压倍率", "画幅基准", "屏幕 (LCD)", "取景器 (EVF)", "外接 (HDMI)",
-                { "关闭", "1.33x", "1.3x", "1.5x", "1.6x", "1.8x", "2.0x (裁幅)", "2.0x (全宽)" },
-                { "16:9 (常规)", "3:2 (OpenGate)" },
-            },
-        };
-        const DesqueezeOptionText *en = &strings[PILOT_LANG_EN];
-        const DesqueezeOptionText *zh = &strings[PILOT_LANG_ZH];
-        const DesqueezeOptionText *current = &strings[lang];
+        const DesqueezeStrings *en = &k_dsq_strings[PILOT_UI_LANG_EN];
+        const DesqueezeStrings *zh = &k_dsq_strings[PILOT_UI_LANG_ZH];
+        const DesqueezeStrings *de = &k_dsq_strings[PILOT_UI_LANG_DE];
+        const DesqueezeStrings *current = &k_dsq_strings[lang];
         ENUM(opt_mode, mode_names);
         ENUM(opt_src, src_names);
         LABEL(opt_lcd);

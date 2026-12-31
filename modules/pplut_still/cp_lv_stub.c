@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "cp_still_layout.h"
+#include "cp_mlut_look.h"
 
 extern uint32_t cp_lv_state[];
 extern uint32_t cp_still_ctrl[];
@@ -240,7 +241,7 @@ static uint32_t lv_launch_vfx(void)
 }
 
 __attribute__((noinline))
-static uint32_t lv_ulut_snap(uint32_t *d6)
+static uint32_t lv_ulut_snap(uint32_t *snapshot)
 {
     volatile uint32_t *u = (volatile uint32_t *)CP_ULUT_BASE_VA;
     __asm__ volatile("" : "+r"(u));
@@ -253,10 +254,11 @@ static uint32_t lv_ulut_snap(uint32_t *d6)
     uint32_t r0 = u[2], r1 = u[3], r2 = u[5];
     dmb_sy();
     if (((l1 ^ 8u) | (r1 ^ 8u)) || !seq1 || seq1 != u[0x58u / 4u] || !l0 || !l2 || !r0 || !r2)
-        return d6 ? 0u : 0x10000u;
-    if (d6) {
-        d6[0] = l0; d6[1] = l1; d6[2] = l2;
-        d6[3] = r0; d6[4] = r1; d6[5] = r2;
+        return snapshot ? 0u : 0x10000u;
+    if (snapshot) {
+        snapshot[0] = l0; snapshot[1] = l1; snapshot[2] = l2;
+        snapshot[3] = r0; snapshot[4] = r1; snapshot[5] = r2;
+        snapshot[6] = cp_mlut_look(bp);
     }
     return seq1;
 }
@@ -269,13 +271,14 @@ static uint32_t lv_ensure_mlut(uint32_t eff_gen)
     uint32_t cur_gen = st->w[14];
     uint32_t ready = acq && st->w[11] == acq && (vfx[0x38u / 4u] & 0x200000u);
 
-    if (ready && cur_gen == eff_gen)
-        return 0u;
-
-    uint32_t d[6];
+    uint32_t d[7];
     uint32_t seq1 = lv_ulut_snap(d);
     if (!seq1)
         return 2u;
+    uint32_t look = d[6];
+    eff_gen = (eff_gen & 0xFFFF0000u) | (seq1 & 0xFFFFu);
+    if (ready && cur_gen == eff_gen && st->w[CP_LV_LAST_LOOK] == look)
+        return 0u;
 
     /* Full MLUT_POST + VFX_RELEASE on LUT switch so FW_MLUT_PRE re-runs
      * MLUT HW init (0x00B5C5D6) and the new 3D LUT takes effect immediately. */
@@ -311,7 +314,7 @@ static uint32_t lv_ensure_mlut(uint32_t eff_gen)
     st->w[20] = 1u;
     dsb_sy();
 
-    if (((fn_u3d_t)FW_MLUT_UPDATE3D)(&d[0], &d[3], 6u,
+    if (((fn_u3d_t)FW_MLUT_UPDATE3D)(&d[0], &d[3], look,
                                      (const void *)lv_mlut_cb, &acq) != 0u)
         goto update_failed;
 
@@ -326,7 +329,8 @@ static uint32_t lv_ensure_mlut(uint32_t eff_gen)
 
     ((fn_ei_t)FW_MLUT_EN_EIGAIN)(100u, 100u, &acq);
     st->w[11] = acq;
-    st->w[14] = (eff_gen & 0xFFFF0000u) | (seq1 & 0xFFFFu);
+    st->w[14] = eff_gen;
+    st->w[CP_LV_LAST_LOOK] = look;
     return 0u;
 
 update_failed:

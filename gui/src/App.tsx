@@ -1,4 +1,5 @@
 import { modulePreviews } from "./modulePreviews";
+import { MarkdownView } from "./MarkdownView";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   type ApAction,
@@ -6,10 +7,13 @@ import {
   applyGuiUpdate,
   backupModulesJson,
   checkGuiUpdate,
+  checkPilotDsoUpdate,
   checkServiceDriver,
   downloadAndInstallModule,
   fetchCommunityCatalog,
   fetchFilterCatalog,
+  fetchGlobalAnnouncement,
+  fetchReleaseNotes,
   getPatchOverview,
   installFilter,
   installModule,
@@ -53,12 +57,15 @@ import type {
   CommunityCatalog,
   FilterCatalog,
   FilterCatalogEntry,
+  GlobalAnnouncement,
   GuiUpdateInfo,
   InstalledFilterItem,
   OfficialModuleEntry,
   PatchOverview,
   PatchRunResult,
+  PilotDsoUpdateInfo,
   PilotModuleItem,
+  ReleaseNotesInfo,
   SdCardInfo,
   ServiceDriverStatus,
 } from "./types";
@@ -317,6 +324,31 @@ export function App() {
   const [guiUpdate, setGuiUpdate] = useState<GuiUpdateInfo | null>(null);
   const [guiUpdateChecking, setGuiUpdateChecking] = useState(false);
   const [guiUpdating, setGuiUpdating] = useState(false);
+  const [dsoUpdate, setDsoUpdate] = useState<PilotDsoUpdateInfo | null>(null);
+  const [dsoAutoSynced, setDsoAutoSynced] = useState<{
+    soname: string;
+    version: string;
+    notes: string;
+  } | null>(null);
+  const [dsoBannerDismissed, setDsoBannerDismissed] = useState(false);
+  const [announcement, setAnnouncement] = useState<GlobalAnnouncement | null>(null);
+  const [releaseModal, setReleaseModal] = useState<{
+    id?: string;
+    name: string;
+    version?: string;
+    preview?: string;
+    soName?: string;
+    models?: string[];
+    requires?: string[];
+    author?: string;
+    notes?: string;
+    fallbackDesc?: string;
+    releasesUrl?: string;
+    loading: boolean;
+    error?: string;
+    info?: ReleaseNotesInfo;
+  } | null>(null);
+  const releaseCacheRef = useRef<Map<string, ReleaseNotesInfo>>(new Map());
   const [confirmModal, setConfirmModal] = useState<{
     title: string;
     message: string;
@@ -845,7 +877,132 @@ export function App() {
   useEffect(() => {
     if (!inTauri) return;
     void runCheckGuiUpdate(true);
+    void (async () => {
+      try {
+        const ann = await fetchGlobalAnnouncement();
+        if (!ann) return;
+        const dismissedId = localStorage.getItem("pilot_dismissed_announcement_id");
+        if (!ann.dismissible || dismissedId !== ann.id) {
+          setAnnouncement(ann);
+        }
+      } catch {
+        // Offline or missing announcement.json — ignore silently.
+      }
+    })();
   }, []);
+
+  useEffect(() => {
+    if (!inTauri || !selectedModelId) return;
+    let cancelled = false;
+    setDsoUpdate(null);
+    setDsoAutoSynced(null);
+    setDsoBannerDismissed(false);
+    void (async () => {
+      try {
+        const info = await checkPilotDsoUpdate(selectedModelId);
+        if (cancelled) return;
+        setDsoUpdate(info);
+        if (info.hasUpdate) {
+          try {
+            const syncRes = await syncLatestPilotDso(selectedModelId);
+            if (cancelled) return;
+            if (syncRes.ok) {
+              setDsoAutoSynced({
+                soname: info.dsoSoname,
+                version: info.latestVersion || info.releaseTag,
+                notes: info.notes,
+              });
+              setDsoUpdate({ ...info, hasUpdate: false, currentSha256: info.latestSha256 });
+              void loadPatchOverview();
+            }
+          } catch {
+            // Keep dsoUpdate.hasUpdate = true so user can retry manually from banner.
+          }
+        }
+      } catch {
+        // Offline or no pilot.json for this model — ignore silently.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedModelId]);
+
+  const openReleaseModal = (opts: {
+    id?: string;
+    name: string;
+    version?: string;
+    preview?: string;
+    soName?: string;
+    models?: string[];
+    requires?: string[];
+    author?: string;
+    notes?: string;
+    repoUrl?: string;
+    releaseTag?: string;
+    releasesUrl?: string;
+    fallbackDesc?: string;
+  }) => {
+    const repoOrRel = opts.repoUrl || opts.releasesUrl || "";
+    const cacheKey = `${repoOrRel}#${opts.releaseTag || opts.releasesUrl || "latest"}`;
+    const cached = releaseCacheRef.current.get(cacheKey);
+    if (cached) {
+      setReleaseModal({
+        id: opts.id,
+        name: opts.name,
+        version: opts.version,
+        preview: opts.preview,
+        soName: opts.soName,
+        models: opts.models,
+        requires: opts.requires,
+        author: opts.author,
+        notes: opts.notes,
+        fallbackDesc: opts.fallbackDesc,
+        releasesUrl: cached.htmlUrl || opts.releasesUrl || opts.repoUrl,
+        loading: false,
+        info: cached,
+      });
+      return;
+    }
+    setReleaseModal({
+      id: opts.id,
+      name: opts.name,
+      version: opts.version,
+      preview: opts.preview,
+      soName: opts.soName,
+      models: opts.models,
+      requires: opts.requires,
+      author: opts.author,
+      notes: opts.notes,
+      fallbackDesc: opts.fallbackDesc,
+      releasesUrl: opts.releasesUrl || opts.repoUrl,
+      loading: !!inTauri && !!repoOrRel,
+      error: undefined,
+    });
+    if (!inTauri || !repoOrRel) return;
+    void (async () => {
+      try {
+        const info = await fetchReleaseNotes(repoOrRel, opts.releaseTag, opts.releasesUrl);
+        releaseCacheRef.current.set(cacheKey, info);
+        setReleaseModal((prev) =>
+          prev && prev.name === opts.name
+            ? {
+                ...prev,
+                loading: false,
+                releasesUrl: info.htmlUrl || prev.releasesUrl,
+                info,
+              }
+            : prev
+        );
+      } catch (e) {
+        setReleaseModal((prev) =>
+          prev && prev.name === opts.name
+            ? { ...prev, loading: false, error: String(e) }
+            : prev
+        );
+      }
+    })();
+  };
 
   const syncPilotNow = async () => {
     if (!inTauri || patchBusy) return;
@@ -855,6 +1012,14 @@ export function App() {
     try {
       const res = await syncLatestPilotDso(selectedModelId);
       setStatusMsg({ err: !res.ok, text: res.summary });
+      if (res.ok && dsoUpdate?.hasUpdate) {
+        setDsoAutoSynced({
+          soname: dsoUpdate.dsoSoname,
+          version: dsoUpdate.latestVersion || dsoUpdate.releaseTag,
+          notes: dsoUpdate.notes,
+        });
+        setDsoUpdate({ ...dsoUpdate, hasUpdate: false, currentSha256: dsoUpdate.latestSha256 });
+      }
       void loadPatchOverview();
     } catch (e) {
       setStatusMsg({ err: true, text: String(e) });
@@ -1297,6 +1462,9 @@ export function App() {
           onClick={() => setPage("pilot_dso")}
         >
           <span>{t.navPilotDso}</span>
+          {(dsoUpdate?.hasUpdate || dsoAutoSynced) && (
+            <span className="nav-pill nav-version">{t.updateBadge}</span>
+          )}
         </button>
         <button
           className={`nav-item ${page === "uipc" ? "active" : ""}`}
@@ -1321,6 +1489,63 @@ export function App() {
 
       {/* Right content area */}
       <main className="main">
+        {(dsoUpdate?.hasUpdate || dsoAutoSynced) && !dsoBannerDismissed && (
+          <div
+            className="meta-strip"
+            style={{
+              margin: "10px 20px 0",
+              padding: "8px 12px",
+              borderRadius: 8,
+              border: "1px solid var(--accent)",
+              background: "rgba(59, 130, 246, 0.12)",
+              color: "#dbeafe",
+              justifyContent: "space-between",
+              alignItems: "center",
+              gap: 10,
+            }}
+          >
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontWeight: 600 }}>
+                {dsoAutoSynced
+                  ? t.dsoAutoSyncedBanner(dsoAutoSynced.soname, dsoAutoSynced.version)
+                  : t.dsoUpdateBannerTitle(
+                      dsoUpdate!.dsoSoname,
+                      dsoUpdate!.latestVersion || dsoUpdate!.releaseTag
+                    )}
+              </div>
+              {(dsoAutoSynced?.notes || dsoUpdate?.notes) && (
+                <div style={{ fontSize: 12, opacity: 0.85, marginTop: 2 }}>
+                  {dsoAutoSynced?.notes || dsoUpdate?.notes}
+                </div>
+              )}
+            </div>
+            <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
+              {dsoUpdate?.hasUpdate && !dsoAutoSynced && (
+                <button
+                  className="btn primary"
+                  disabled={!!patchBusy}
+                  onClick={() => void syncPilotNow()}
+                >
+                  {t.btnSyncPilotDso(dsoUpdate.dsoSoname)}
+                </button>
+              )}
+              {page !== "pilot_dso" && (
+                <button
+                  className="btn primary"
+                  onClick={() => setPage("pilot_dso")}
+                >
+                  {t.dsoGoUpdateBtn}
+                </button>
+              )}
+              <button
+                className="btn ghost"
+                onClick={() => setDsoBannerDismissed(true)}
+              >
+                {t.dsoDismissBtn}
+              </button>
+            </div>
+          </div>
+        )}
         {usbModelMismatch && detectedUsbCam?.matchedModelId && (
           <div
             className="meta-strip"
@@ -1756,8 +1981,21 @@ export function App() {
                               <img
                                 src={preview}
                                 alt={displayName}
+                                title={t.releaseClickHint}
                                 onClick={() =>
-                                  setZoomedImg({ title: displayName, url: preview })
+                                  openReleaseModal({
+                                    id: m.id,
+                                    name: displayName,
+                                    version: m.version,
+                                    preview,
+                                    soName: targetSo || m.modules.join(", "),
+                                    models: m.devices,
+                                    requires: m.requires,
+                                    repoUrl: m.repo,
+                                    releaseTag: m.releaseTag,
+                                    releasesUrl: m.releases,
+                                    fallbackDesc: displayDesc,
+                                  })
                                 }
                                 style={{
                                   width: 112,
@@ -1766,18 +2004,35 @@ export function App() {
                                   borderRadius: 6,
                                   border: "1px solid var(--border)",
                                   flexShrink: 0,
-                                  cursor: "zoom-in",
+                                  cursor: "pointer",
                                   background: "#141518",
                                 }}
                               />
                             ) : (
                               <div
+                                title={t.releaseClickHint}
+                                onClick={() =>
+                                  openReleaseModal({
+                                    id: m.id,
+                                    name: displayName,
+                                    version: m.version,
+                                    preview,
+                                    soName: targetSo || m.modules.join(", "),
+                                    models: m.devices,
+                                    requires: m.requires,
+                                    repoUrl: m.repo,
+                                    releaseTag: m.releaseTag,
+                                    releasesUrl: m.releases,
+                                    fallbackDesc: displayDesc,
+                                  })
+                                }
                                 style={{
                                   width: 112,
                                   height: 63,
                                   borderRadius: 6,
                                   border: "1px solid var(--border)",
                                   flexShrink: 0,
+                                  cursor: "pointer",
                                   background: "#181a1e",
                                   color: "var(--muted)",
                                   fontSize: 11,
@@ -1792,7 +2047,25 @@ export function App() {
                                 {m.id.toUpperCase()}
                               </div>
                             )}
-                            <div style={{ minWidth: 0 }}>
+                            <div
+                              style={{ minWidth: 0, cursor: "pointer" }}
+                              title={t.releaseClickHint}
+                              onClick={() =>
+                                openReleaseModal({
+                                  id: m.id,
+                                  name: displayName,
+                                  version: m.version,
+                                  preview,
+                                  soName: targetSo || m.modules.join(", "),
+                                  models: m.devices,
+                                  requires: m.requires,
+                                  repoUrl: m.repo,
+                                  releaseTag: m.releaseTag,
+                                  releasesUrl: m.releases,
+                                  fallbackDesc: displayDesc,
+                                })
+                              }
+                            >
                             <div className="comm-title">
                               <strong>{displayName}</strong>
                               <span className="tag muted mono">v{m.version}</span>
@@ -1843,9 +2116,26 @@ export function App() {
                             </div>
                           </div>
                           <div className="action-btns">
-                            {m.releases && (
-                              <button className="btn ghost" onClick={() => openUrl(m.releases)}>
-                                {t.btnReleasePage}
+                            {(m.releases || m.repo) && (
+                              <button
+                                className="btn ghost"
+                                onClick={() =>
+                                  openReleaseModal({
+                                    id: m.id,
+                                    name: displayName,
+                                    version: m.version,
+                                    preview,
+                                    soName: targetSo || m.modules.join(", "),
+                                    models: m.devices,
+                                    requires: m.requires,
+                                    repoUrl: m.repo,
+                                    releaseTag: m.releaseTag,
+                                    releasesUrl: m.releases,
+                                    fallbackDesc: displayDesc,
+                                  })
+                                }
+                              >
+                                {t.btnReleaseNotes}
                               </button>
                             )}
                             {m.downloadUrl && m.downloadUrl.toLowerCase().endsWith(".so") ? (
@@ -1933,7 +2223,26 @@ export function App() {
                         localSha === m.sha256.toLowerCase();
                       return (
                         <div className="comm-row" key={m.id}>
-                          <div style={{ minWidth: 0 }}>
+                          <div
+                            style={{ minWidth: 0, cursor: "pointer" }}
+                            title={t.releaseClickHint}
+                            onClick={() =>
+                              openReleaseModal({
+                                id: m.id,
+                                name: m.name,
+                                version: m.version,
+                                soName,
+                                models: m.models,
+                                requires: m.requires,
+                                author: m.author,
+                                notes: m.notes ? catalogText(m.notes, lang) : undefined,
+                                repoUrl: m.repo,
+                                releaseTag: m.releaseTag,
+                                releasesUrl: m.releases,
+                                fallbackDesc: catalogText(m.description, lang),
+                              })
+                            }
+                          >
                             <div className="comm-title">
                               <strong>{m.name}</strong>
                               <span className="tag muted">@{m.author}</span>
@@ -1963,6 +2272,29 @@ export function App() {
                             </div>
                           </div>
                           <div className="action-btns">
+                            {(m.releases || m.repo) && (
+                              <button
+                                className="btn ghost"
+                                onClick={() =>
+                                  openReleaseModal({
+                                    id: m.id,
+                                    name: m.name,
+                                    version: m.version,
+                                    soName,
+                                    models: m.models,
+                                    requires: m.requires,
+                                    author: m.author,
+                                    notes: m.notes ? catalogText(m.notes, lang) : undefined,
+                                    repoUrl: m.repo,
+                                    releaseTag: m.releaseTag,
+                                    releasesUrl: m.releases,
+                                    fallbackDesc: catalogText(m.description, lang),
+                                  })
+                                }
+                              >
+                                {t.btnReleaseNotes}
+                              </button>
+                            )}
                             {m.repo && (
                               <button className="btn ghost" onClick={() => openUrl(m.repo)}>
                                 {t.btnRepo}
@@ -2969,6 +3301,271 @@ export function App() {
                 onClick={replaceModal.onConfirm}
               >
                 {t.btnConfirmReplace}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {announcement && (() => {
+        const pickLoc = (map: Record<string, string> | undefined, fb: string) =>
+          (map?.[lang] || map?.en || map?.zh || Object.values(map || {}).find((v) => v.trim()) || fb).trim();
+        const annTitle = pickLoc(announcement.title, t.announcementDefaultTitle);
+        const annBody = pickLoc(announcement.body, "");
+        const annLink = pickLoc(announcement.linkLabel, t.announcementOpenLink);
+        const borderColor =
+          announcement.severity === "critical"
+            ? "var(--danger)"
+            : announcement.severity === "warning"
+              ? "var(--warn)"
+              : "var(--accent)";
+        const dismissAnn = () => {
+          if (announcement.dismissible) {
+            localStorage.setItem("pilot_dismissed_announcement_id", announcement.id);
+          }
+          setAnnouncement(null);
+        };
+        return (
+          <div className="modal-mask" onClick={() => announcement.dismissible && setAnnouncement(null)}>
+            <div
+              className="modal-card"
+              style={{ width: 520, borderColor }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="modal-head" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <span>{annTitle}</span>
+                {announcement.severity && announcement.severity !== "info" && (
+                  <span className={`tag ${announcement.severity === "critical" ? "danger" : "warn"}`}>
+                    {announcement.severity.toUpperCase()}
+                  </span>
+                )}
+              </div>
+              <div className="modal-body" style={{ maxHeight: "55vh", overflowY: "auto" }}>
+                <MarkdownView
+                  text={annBody}
+                  onOpenUrl={openUrl}
+                  onImageClick={(title, url) => setZoomedImg({ title, url })}
+                />
+              </div>
+              <div className="modal-foot">
+                {announcement.url && (
+                  <button className="btn" onClick={() => openUrl(announcement.url)}>
+                    {annLink}
+                  </button>
+                )}
+                <button className="btn primary" onClick={dismissAnn}>
+                  {announcement.dismissible ? t.announcementDismiss : t.announcementClose}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {releaseModal && (
+        <div className="modal-mask" onClick={() => setReleaseModal(null)}>
+          <div
+            className="modal-card"
+            style={{
+              width: "min(860px, 92vw)",
+              height: "min(560px, 82vh)",
+              display: "flex",
+              flexDirection: "column",
+              overflow: "hidden",
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              className="modal-head"
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                flexWrap: "wrap",
+                flexShrink: 0,
+              }}
+            >
+              <span>{t.releaseModalTitle(releaseModal.name)}</span>
+              {(releaseModal.info?.tag || releaseModal.version) && (
+                <span className="tag muted mono">
+                  {releaseModal.info?.tag || `v${releaseModal.version}`}
+                </span>
+              )}
+              {releaseModal.author && (
+                <span className="tag muted">@{releaseModal.author}</span>
+              )}
+              {releaseModal.info?.prerelease && <span className="tag warn">Pre-release</span>}
+            </div>
+            <div
+              className="modal-body"
+              style={{
+                flex: 1,
+                minHeight: 0,
+                display: "flex",
+                gap: 18,
+                overflow: "hidden",
+                padding: "14px 18px",
+              }}
+            >
+              {/* Left pane: module preview + card summary */}
+              <div
+                style={{
+                  width: 270,
+                  flexShrink: 0,
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 10,
+                  overflowY: "auto",
+                  paddingRight: 14,
+                  borderRight: "1px solid var(--border)",
+                }}
+              >
+                {releaseModal.preview ? (
+                  <img
+                    src={releaseModal.preview}
+                    alt={releaseModal.name}
+                    onClick={() =>
+                      setZoomedImg({ title: releaseModal.name, url: releaseModal.preview! })
+                    }
+                    style={{
+                      width: "100%",
+                      aspectRatio: "16 / 9",
+                      objectFit: "cover",
+                      borderRadius: 8,
+                      border: "1px solid var(--border)",
+                      cursor: "zoom-in",
+                      background: "#141518",
+                      flexShrink: 0,
+                    }}
+                  />
+                ) : (
+                  <div
+                    style={{
+                      width: "100%",
+                      aspectRatio: "16 / 9",
+                      borderRadius: 8,
+                      border: "1px solid var(--border)",
+                      background: "#181a1e",
+                      color: "var(--muted)",
+                      fontSize: 13,
+                      fontFamily: "var(--mono)",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      letterSpacing: "0.6px",
+                      flexShrink: 0,
+                    }}
+                  >
+                    {(releaseModal.id || releaseModal.name).toUpperCase()}
+                  </div>
+                )}
+                <div style={{ fontWeight: 600, fontSize: 14, lineHeight: 1.4 }}>
+                  {releaseModal.name}
+                </div>
+                {releaseModal.fallbackDesc && (
+                  <div style={{ fontSize: 12.5, lineHeight: 1.55, color: "#cfd4de" }}>
+                    {releaseModal.fallbackDesc}
+                  </div>
+                )}
+                {releaseModal.notes && (
+                  <div style={{ fontSize: 12, lineHeight: 1.5, color: "var(--warn)" }}>
+                    {t.labelNote}: {releaseModal.notes}
+                  </div>
+                )}
+                <div
+                  className="mono muted"
+                  style={{
+                    fontSize: 11.5,
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 4,
+                    marginTop: "auto",
+                    paddingTop: 8,
+                    borderTop: "1px solid var(--border)",
+                  }}
+                >
+                  {releaseModal.soName && <div>{releaseModal.soName}</div>}
+                  {releaseModal.models && releaseModal.models.length > 0 && (
+                    <div>
+                      {t.labelModel}: {releaseModal.models.join(", ")}
+                    </div>
+                  )}
+                  {releaseModal.requires && releaseModal.requires.length > 0 && (
+                    <div>
+                      {t.labelDeps}: {releaseModal.requires.join(", ")}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Right pane: GitHub Release notes */}
+              <div
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  overflowY: "auto",
+                  paddingRight: 4,
+                }}
+              >
+                {releaseModal.loading ? (
+                  <div className="muted" style={{ paddingTop: 6 }}>
+                    {t.releaseLoading}
+                  </div>
+                ) : releaseModal.info ? (
+                  <>
+                    {(releaseModal.info.title || releaseModal.info.publishedAt) && (
+                      <div
+                        style={{
+                          marginBottom: 10,
+                          paddingBottom: 8,
+                          borderBottom: "1px solid var(--border)",
+                        }}
+                      >
+                        {releaseModal.info.title && (
+                          <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 4 }}>
+                            {releaseModal.info.title}
+                          </div>
+                        )}
+                        <div
+                          className="mono muted"
+                          style={{ fontSize: 12, display: "flex", gap: 14, flexWrap: "wrap" }}
+                        >
+                          {releaseModal.info.tag && (
+                            <span>
+                              {t.releaseTagLabel}: {releaseModal.info.tag}
+                            </span>
+                          )}
+                          {releaseModal.info.publishedAt && (
+                            <span>
+                              {t.releasePublishedAt}: {releaseModal.info.publishedAt.slice(0, 10)}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                    <MarkdownView
+                      text={releaseModal.info.body.trim() || t.releaseEmptyBody}
+                      onOpenUrl={openUrl}
+                      onImageClick={(title, url) => setZoomedImg({ title, url })}
+                    />
+                  </>
+                ) : (
+                  <div style={{ color: "var(--warn)", lineHeight: 1.6 }}>
+                    {releaseModal.error
+                      ? t.releaseLoadFailed(releaseModal.error)
+                      : t.releaseEmptyBody}
+                  </div>
+                )}
+              </div>
+            </div>
+            <div className="modal-foot" style={{ flexShrink: 0 }}>
+              {releaseModal.releasesUrl && (
+                <button className="btn" onClick={() => openUrl(releaseModal.releasesUrl!)}>
+                  {t.releaseOpenGithub}
+                </button>
+              )}
+              <button className="btn primary" onClick={() => setReleaseModal(null)}>
+                {t.announcementClose}
               </button>
             </div>
           </div>

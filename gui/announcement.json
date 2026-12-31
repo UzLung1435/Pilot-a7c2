@@ -1,0 +1,22 @@
+{
+  "id": "2026-12-30-template",
+  "enabled": false,
+  "severity": "info",
+  "dismissible": true,
+  "title": {
+    "zh": "Pilot 全局公告",
+    "en": "Pilot Announcement",
+    "de": "Pilot-Ankündigung"
+  },
+  "body": {
+    "zh": "",
+    "en": "",
+    "de": ""
+  },
+  "url": "https://github.com/Himpq/Pilot/releases",
+  "linkLabel": {
+    "zh": "查看详情",
+    "en": "View Details",
+    "de": "Details ansehen"
+  }
+}

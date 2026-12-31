@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 
 #include "sigma_ui.h"
+#include "sigma_i18n.h"
 #include "pilot_canvas.h"
 
 #include <stdio.h>
@@ -39,7 +40,10 @@ static void hud_render(int mode)
     }
 
     char buf[320];
-    int used = snprintf(buf, sizeof(buf), "SIGMA SNIFF | PRESS BUTTON / DIAL / MODE DIAL");
+    int used = snprintf(buf, sizeof(buf), "%s",
+        sigma_tr("SIGMA SNIFF | PRESS BUTTON / DIAL / MODE DIAL",
+                 "SIGMA SNIFF | PRESS BUTTON / DIAL / MODE DIAL",
+                 "SIGMA TASTENTEST | TASTE / RAD / MODUSWAHL"));
     if (used < 0)
         return;
 

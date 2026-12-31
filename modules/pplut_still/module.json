@@ -1,7 +1,7 @@
 {
   "name": "pplut_still",
   "description": "Picture Profile LUTs in still photo mode with separate photo and Live View controls",
-  "version": "0.1.0-test.1",
+  "version": "0.1.0-test.2",
   "abi": 2,
   "devices": [
     "a6700"

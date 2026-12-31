@@ -4,6 +4,9 @@
 #include "sigma_font_aa.h"
 #include <stddef.h>
 #include <stdint.h>
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 
 /* 32-bit straight ARGB8888 (0xAARRGGBB) & 24-bit RGB helper */
 #define SIGMA_ARGB(a, r, g, b) \
@@ -141,9 +144,12 @@ static inline void sigma_argb_blend_px(uint32_t *fb, int fb_w, int fb_h,
     uint32_t a   = alpha8;
     uint32_t inv = 255u - a;
     if (da == 255u) {
-        uint32_t rr = (sr * a + dr * inv + 127u) / 255u;
-        uint32_t rg = (sg * a + dg * inv + 127u) / 255u;
-        uint32_t rb = (sb * a + db * inv + 127u) / 255u;
+        uint32_t tr = sr * a + dr * inv + 128u;
+        uint32_t tg = sg * a + dg * inv + 128u;
+        uint32_t tb = sb * a + db * inv + 128u;
+        uint32_t rr = (tr + (tr >> 8)) >> 8;
+        uint32_t rg = (tg + (tg >> 8)) >> 8;
+        uint32_t rb = (tb + (tb >> 8)) >> 8;
         fb[y * fb_w + x] = (0xFFu << 24) | (rr << 16) | (rg << 8) | rb;
         return;
     }
@@ -256,6 +262,10 @@ static inline void sigma_argb_draw_toggle_aa(uint32_t *fb, int fb_w, int fb_h,
 }
 
 int  sigma_rm_text_width(const char *s, const SigmaAaFont *font);
+int  sigma_rm_text_width_only(const char *s, const SigmaAaFont *font);
+void sigma_rm_begin_no_dispatch(void);
+int  sigma_rm_missed(void);
+int  sigma_rm_end_no_dispatch(void);
 void sigma_rm_draw_text_clip(uint32_t *fb, int fb_w, int fb_h,
                              int x, int baseline_y, const char *s,
                              const SigmaAaFont *font, int clip_y0, int clip_y1,
@@ -372,23 +382,77 @@ static inline void sigma_argb_draw_chevron_right(uint32_t *fb, int fb_w, int fb_
     sigma_argb_draw_chevron_right_clip(fb, fb_w, fb_h, right_x, center_y, 0, fb_h, rgb);
 }
 
-/* Stripe-free direct rounded ARGB8888 -> straight RGBA4444 conversion */
+/* Fast exact ARGB8888 -> straight RGBA4444 conversion.
+ * (c * 15 + 135) >> 8 matches (c * 15 + 127) / 255 for all c in [0, 255]. */
+static inline uint16_t sigma_px_to_rgba4444(uint32_t argb)
+{
+    uint32_t a4 = (((argb >> 24) & 0xFFu) * 15u + 135u) >> 8;
+    if (a4 == 0u)
+        return 0u;
+    uint32_t r4 = (((argb >> 16) & 0xFFu) * 15u + 135u) >> 8;
+    uint32_t g4 = (((argb >> 8)  & 0xFFu) * 15u + 135u) >> 8;
+    uint32_t b4 = ((argb         & 0xFFu) * 15u + 135u) >> 8;
+    return (uint16_t)((r4 << 12) | (g4 << 8) | (b4 << 4) | a4);
+}
+
+static inline void sigma_argb_to_rgba4444_rect(const uint32_t *src, uint16_t *dst,
+                                               int fb_w, int fb_h,
+                                               int rx, int ry, int rw, int rh)
+{
+    if (rw <= 0 || rh <= 0)
+        return;
+    int x0 = rx < 0 ? 0 : rx;
+    int y0 = ry < 0 ? 0 : ry;
+    int x1 = rx + rw > fb_w ? fb_w : rx + rw;
+    int y1 = ry + rh > fb_h ? fb_h : ry + rh;
+    if (x0 >= x1 || y0 >= y1)
+        return;
+#if defined(__aarch64__)
+    const uint16x8_t v135 = vdupq_n_u16(135u);
+    for (int y = y0; y < y1; ++y) {
+        const uint32_t *srow = src + (size_t)y * (size_t)fb_w;
+        uint16_t *drow = dst + (size_t)y * (size_t)fb_w;
+        int x = x0;
+        for (; x + 8 <= x1; x += 8) {
+            uint8x8x4_t px = vld4_u8((const uint8_t *)(srow + x));
+            uint16x8_t b16 = vmovl_u8(px.val[0]);
+            uint16x8_t g16 = vmovl_u8(px.val[1]);
+            uint16x8_t r16 = vmovl_u8(px.val[2]);
+            uint16x8_t a16 = vmovl_u8(px.val[3]);
+            uint16x8_t b4 = vshrq_n_u16(vaddq_u16(vsubq_u16(vshlq_n_u16(b16, 4), b16), v135), 8);
+            uint16x8_t g4 = vshrq_n_u16(vaddq_u16(vsubq_u16(vshlq_n_u16(g16, 4), g16), v135), 8);
+            uint16x8_t r4 = vshrq_n_u16(vaddq_u16(vsubq_u16(vshlq_n_u16(r16, 4), r16), v135), 8);
+            uint16x8_t a4 = vshrq_n_u16(vaddq_u16(vsubq_u16(vshlq_n_u16(a16, 4), a16), v135), 8);
+            uint16x8_t out = vorrq_u16(vorrq_u16(vshlq_n_u16(r4, 12), vshlq_n_u16(g4, 8)),
+                                       vorrq_u16(vshlq_n_u16(b4, 4), a4));
+            out = vandq_u16(out, vtstq_u16(a4, a4));
+            vst1q_u16(drow + x, out);
+        }
+        for (; x < x1; ++x)
+            drow[x] = sigma_px_to_rgba4444(srow[x]);
+    }
+#else
+    uint32_t last_argb = 0u;
+    uint16_t last_4444 = 0u;
+    for (int y = y0; y < y1; ++y) {
+        const uint32_t *srow = src + (size_t)y * (size_t)fb_w;
+        uint16_t *drow = dst + (size_t)y * (size_t)fb_w;
+        for (int x = x0; x < x1; ++x) {
+            uint32_t argb = srow[x];
+            if (argb != last_argb) {
+                last_argb = argb;
+                last_4444 = sigma_px_to_rgba4444(argb);
+            }
+            drow[x] = last_4444;
+        }
+    }
+#endif
+}
+
 static inline void sigma_argb_to_rgba4444(const uint32_t *src, uint16_t *dst,
                                           int w, int h)
 {
-    int n = w * h;
-    for (int i = 0; i < n; ++i) {
-        uint32_t argb = src[i];
-        uint32_t a4 = (((argb >> 24) & 0xFFu) * 15u + 127u) / 255u;
-        if (a4 == 0u) {
-            dst[i] = 0u;
-            continue;
-        }
-        uint32_t r4 = (((argb >> 16) & 0xFFu) * 15u + 127u) / 255u;
-        uint32_t g4 = (((argb >> 8)  & 0xFFu) * 15u + 127u) / 255u;
-        uint32_t b4 = ((argb         & 0xFFu) * 15u + 127u) / 255u;
-        dst[i] = (uint16_t)((r4 << 12) | (g4 << 8) | (b4 << 4) | a4);
-    }
+    sigma_argb_to_rgba4444_rect(src, dst, w, h, 0, 0, w, h);
 }
 
 #endif /* SIGMA_FONT_H */

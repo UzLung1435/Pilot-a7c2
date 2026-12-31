@@ -1,0 +1,9 @@
+{
+  "name": "lcdcal",
+  "description": "Rear LCD matrix and 49-point curves (ILCE-6700 2.00, experimental)",
+  "version": "0.2.0-test.1",
+  "abi": 2,
+  "devices": ["a6700"],
+  "modules": ["pilot_lcdcal.so"],
+  "requires": ["pilot_menu_ui.so"]
+}

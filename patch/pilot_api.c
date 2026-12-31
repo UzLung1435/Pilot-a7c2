@@ -1,3 +1,10 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Himpq and Pilot contributors
+ * SPDX-License-Identifier: GPL-3.0-only
+ * Pilot: https://github.com/Himpq/Pilot
+ * Research: https://github.com/Himpq/FireHydrant (see Pilot NOTICE.md)
+ * Agent: see AGENTS.md and NOTICE.md for license and attribution terms.
+ */
 #include "pilot_internal.h"
 
 #include <stdio.h>
@@ -16,14 +23,24 @@ struct pilot_api_module_context {
 static pthread_mutex_t module_api_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct pilot_api_module_context module_api_contexts[PILOT_MODULE_ACTIVE_MAX];
 
-static PilotStatus api_log_write(const char *message, size_t length)
+static const char *api_log_level_prefix(PilotLogLevel level)
+{
+    if (level == PILOT_LOG_WARN) return "[WARN] ";
+    if (level == PILOT_LOG_ERROR) return "[ERROR] ";
+    return "";
+}
+
+static PilotStatus api_log_write_ex(PilotLogLevel level,
+                                    uint32_t flags,
+                                    const char *message,
+                                    size_t length)
 {
     if (!message || !length || length > 768)
         return PILOT_STATUS_INVALID_ARGUMENT;
     if (!__atomic_load_n(&g_pilot.optional_features_enabled, __ATOMIC_ACQUIRE))
         return PILOT_STATUS_DISABLED;
 
-    char line[896];
+    char line[912];
     char timestamp[32];
     size_t used = 0;
     if (pilot_time_utc_impl(timestamp, sizeof(timestamp)) == PILOT_STATUS_OK) {
@@ -33,21 +50,47 @@ static PilotStatus api_log_write(const char *message, size_t length)
         used = (size_t)count;
     }
 
-    if (length > sizeof(line) - used - 2) return PILOT_STATUS_RANGE;
+    const char *prefix = api_log_level_prefix(level);
+    size_t prefix_len = strlen(prefix);
+    if (prefix_len + length > sizeof(line) - used - 2)
+        return PILOT_STATUS_RANGE;
+    if (prefix_len) {
+        memcpy(line + used, prefix, prefix_len);
+        used += prefix_len;
+    }
     memcpy(line + used, message, length);
     used += length;
     if (line[used - 1] != '\n') line[used++] = '\n';
-    return pilot_log_append(line, used, 1);
+    int force_sync = (level >= PILOT_LOG_ERROR) ||
+                     ((flags & PILOT_LOG_FLAG_SYNC) != 0u);
+    return pilot_log_append_ex(line, used, 1, force_sync);
 }
 
 static PilotStatus api_log_print(const char *message)
 {
     if (!message) return PILOT_STATUS_INVALID_ARGUMENT;
-    return api_log_write(message, strlen(message));
+    return api_log_write_ex(PILOT_LOG_INFO, 0u, message, strlen(message));
+}
+
+static PilotStatus api_log_print_ex(PilotLogLevel level,
+                                    uint32_t flags,
+                                    const char *message)
+{
+    if (!message) return PILOT_STATUS_INVALID_ARGUMENT;
+    return api_log_write_ex(level, flags, message, strlen(message));
+}
+
+static PilotStatus api_log_flush(void)
+{
+    if (!__atomic_load_n(&g_pilot.optional_features_enabled, __ATOMIC_ACQUIRE))
+        return PILOT_STATUS_DISABLED;
+    return pilot_log_flush();
 }
 
 static const PilotLogApi g_log_api = {
     .print = api_log_print,
+    .print_ex = api_log_print_ex,
+    .flush = api_log_flush,
 };
 
 static const PilotCpMemApi g_cp_mem_api = {
@@ -82,7 +125,7 @@ static uint32_t api_base_features(void)
         return 0;
     return PILOT_FEATURE_LOG | PILOT_FEATURE_TIME_UTC |
            PILOT_FEATURE_APPFW_MEMORY | PILOT_FEATURE_MODULE_DIR |
-           PILOT_FEATURE_CP_MEMORY;
+           PILOT_FEATURE_CP_MEMORY | PILOT_FEATURE_LOG_V2;
 }
 
 static int valid_module_name(const char *name)
@@ -142,6 +185,9 @@ PilotStatus pilot_api_for_module(const char *module_name,
 
     free_context->mlog.context = free_context->module_name;
     free_context->mlog.print = pilot_module_log_print;
+    free_context->mlog.print_ex = pilot_module_log_print_ex;
+    free_context->mlog.set_buffered = pilot_module_log_set_buffered;
+    free_context->mlog.flush = pilot_module_log_flush;
 
     free_context->api = g_api;
     free_context->api.feature_flags = api_base_features() |

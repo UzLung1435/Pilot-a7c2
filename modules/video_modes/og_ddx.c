@@ -3,7 +3,7 @@
 #define _GNU_SOURCE
 #include "video_mode_patches.h"
 #include "og_ddx.h"
-#include "cp_target_a6700_fw200.h"
+#include "cp_targets/cp_target_a6700_fw200.h"
 #include <stdio.h>
 #include <stdlib.h>
 

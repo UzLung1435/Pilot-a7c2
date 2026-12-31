@@ -31,7 +31,7 @@
 
 ![模块子菜单选项示例](assets/menu_test_sample.png)
 
-- 选择“语言 / Language”在 English 与简体中文之间切换：当前列表、模块名称与说明、以及各模块注册的选项文本会原地刷新，不需要退出菜单或重启；选择写入模块目录 `config.txt` 的 `lang=zh|en`，下次开机保持。
+- 选择“语言 / Language”在 English、简体中文与 Deutsch 之间切换：当前列表、模块名称与说明、以及各模块注册的选项文本会原地刷新，不需要退出菜单或重启；选择写入模块目录 `config.txt` 的 `lang=zh|en|de`，下次开机保持。
 - 返回列表后继续选择其他模块。
 
 模块状态来自清单配置，加载结果可查看 SD 卡的 `/pilot/log.txt`。
@@ -61,3 +61,17 @@ return pilot_ui_clear_text();
 
 从 `/pilot/modules.json` 中移除 `pilot_menu_ui.so`，然后完整断电重启。
 保留其他模块条目，可继续使用对应功能。
+
+## German localization (source)
+
+The language selector supports English (`en`), Simplified Chinese (`zh`), and
+German (`de`). The existing numeric IDs 0 (English) and 1 (Chinese) are
+unchanged; German uses 2. Registered menu options without German text fall back
+to English where supplied. The native Fn language caption is `DE`. Display
+width and font coverage on the physical camera still require hardware testing.
+
+Offline host checks (from the repository root):
+
+```bash
+bash modules/menu_ui/tests/run_localization.sh
+```

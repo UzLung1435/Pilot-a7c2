@@ -2,12 +2,17 @@
 #include <assert.h>
 
 static int trigger, roles[SIGMA_DIAL_ID_COUNT], writes;
+static const char *test_language = "en";
+const char *pilot_ui_get_language_code_v1(void) { return test_language; }
 int sigma_ui_get_trigger_setting(void) { return trigger; }
 void sigma_ui_set_trigger_setting(int v) { trigger = v; ++writes; }
 int sigma_ui_get_dial_role(int id) { return roles[id]; }
 void sigma_ui_set_dial_role(int id, int v) { roles[id] = v; ++writes; }
 
 int sigma_input_get_trigger(void) { return trigger; }
+int sigma_lv_hide_is_installed(void) { return 1; }
+void sigma_lv_set_hidden_deferred(int hidden) { (void)hidden; }
+void sigma_lv_sync_ui(void) {}
 void sigma_lv_set_hidden(int hidden) { (void)hidden; }
 static void key(uint32_t code)
 {
@@ -86,7 +91,16 @@ static void test_scrolled_options(void)
 int main(void)
 {
     sigma_menu_init();
-    assert(g_live_page_count == 2);
+    assert(g_live_page_count == 3);
+    test_language = "de";
+    assert(!strcmp(live_page_title(&g_live_pages[0]), "SD-Kartentest"));
+    assert(!strcmp(live_page_title(&g_live_pages[1]), "Module"));
+    assert(!strcmp(live_page_title(&g_live_pages[2]), "Systemeinst."));
+    assert(!strcmp(ov_label(OV_LOG), "Eingabeprotokoll"));
+    test_language = "zh";
+    assert(!strcmp(live_page_title(&g_live_pages[0]), "SD 卡测速"));
+    test_language = "en";
+    assert(!strcmp(live_page_title(&g_live_pages[0]), "SD Benchmark"));
     g_menu.open = 1;
     roles[SIGMA_DIAL_ID_FRONT] = SIGMA_DIAL_ROLE_VALUE;
     roles[SIGMA_DIAL_ID_REAR] = SIGMA_DIAL_ROLE_NAV;
@@ -98,6 +112,8 @@ int main(void)
     touch(SIGMA_TOUCH_UP, 18, Q_LIVE_Y + 10);
     assert(g_menu.view == VIEW_LIVE_FULL && !g_menu.live_focus);
     assert(!strcmp(active_live_page()->id, "sd_bench"));
+    key(SIGMA_DIAL_REAR);
+    assert(!strcmp(active_live_page()->id, "module_mgr"));
     key(SIGMA_DIAL_REAR);
     assert(!strcmp(active_live_page()->id, "pilot_overview"));
     key(SIGMA_DIAL_WHEEL);
@@ -118,6 +134,7 @@ int main(void)
     touch(SIGMA_TOUCH_UP, button.x + 40, button.y + 4);
     assert(g_menu.control == 2);
     navigate_page(0, 0, 0, 0, 1);
+    navigate_page(1, 0, 0, 0, 0);
     navigate_page(1, 0, 0, 0, 0);
     assert(!g_menu.live_focus && page_controls() == &overview_controls);
     key(SIGMA_KEY_RIGHT);
@@ -159,5 +176,37 @@ int main(void)
     assert(sigma_ui_register_page_v2(&old));
     assert(!page_controls());
     test_scrolled_options();
-    puts("navigation, scrolled options, touch, SD, overview, V2 compatibility OK");
+    /* Verify desc change for a non-active module does not invalidate the active frame. */
+    g_menu.open = 1;
+    g_menu.view = VIEW_QUICK_PILOT;
+    g_menu.mod_count = 2;
+    g_menu.rail_idx = 0;
+    strcpy(g_menu.mods[0].module_name, "active.so");
+    strcpy(g_menu.mods[1].module_name, "other.so");
+    strcpy(desc_cache[0].module_name, "active.so");
+    strcpy(desc_cache[1].module_name, "other.so");
+    desc_cache[0].epoch = desc_epoch;
+    desc_cache[1].epoch = desc_epoch;
+    unsigned ep_before = desc_epoch;
+    on_registry_desc_changed("other.so", "bg update", 1, NULL);
+    assert(desc_epoch == ep_before && desc_cache[1].epoch == 0u && desc_cache[0].epoch == ep_before);
+    on_registry_desc_changed("active.so", "fg update", 1, NULL);
+    assert(desc_epoch == ep_before + 1u && desc_cache[0].epoch == 0u);
+    /* Verify exact fast ARGB -> RGBA4444 conversion matches reference rounding. */
+    uint32_t sample_argb[256];
+    uint16_t sample_rgba[256];
+    for (int i = 0; i < 256; ++i)
+        sample_argb[i] = ((uint32_t)i << 24) | ((uint32_t)(255 - i) << 16) |
+                         ((uint32_t)((i * 3) & 255) << 8) | (uint32_t)i;
+    sigma_argb_to_rgba4444(sample_argb, sample_rgba, 256, 1);
+    for (int i = 0; i < 256; ++i) {
+        uint32_t c = sample_argb[i];
+        uint32_t a4 = (((c >> 24) & 0xFFu) * 15u + 127u) / 255u;
+        uint16_t exp = a4 == 0u ? 0u : (uint16_t)(
+            (((((c >> 16) & 0xFFu) * 15u + 127u) / 255u) << 12) |
+            (((((c >>  8) & 0xFFu) * 15u + 127u) / 255u) << 8) |
+            ((((c         & 0xFFu) * 15u + 127u) / 255u) << 4) | a4);
+        assert(sample_rgba[i] == exp);
+    }
+    puts("navigation, scrolled options, desc isolation, fast convert, touch, SD, overview, V2 compatibility OK");
 }

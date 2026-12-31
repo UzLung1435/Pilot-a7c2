@@ -79,10 +79,10 @@ over its neighbour's white core.
 | `pilot_grid_geom.c/.h` | Guide geometry + RGBA4444 rasteriser. No SDK dependency at all, so the whole file links into the host test. |
 | `pilot_grid.c/.h` | `pilot_canvas` shared-layer plumbing: lazy acquire, draw, clear, release. |
 | `pilot_grid_main.c` | Module entry, MenuUI registration, config persistence. No worker thread. |
-| `localization.h` | EN/ZH strings. `toast_*` stays ASCII in **both** languages — see below. |
+| `localization.h` | EN/ZH/DE strings. `toast_*` stays ASCII in **all** languages — see below. |
 | `tests/test_grid.c` | Host unit test, links the real geometry implementation. |
 
-### Why the toast is ASCII in both languages
+### Why the toast is ASCII in all languages
 
 `toast_unavailable` goes through the MenuUI banner, which renders with Sony's
 native recording-time font (RID `0x0207A018`). That font carries digits and

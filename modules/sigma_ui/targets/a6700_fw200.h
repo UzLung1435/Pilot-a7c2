@@ -32,6 +32,7 @@
 #define SIGMA_KEY_C2                 0x01F8u
 #define SIGMA_KEY_FN                 0x7095u
 #define SIGMA_KEY_DELETE             0x70E7u
+#define SIGMA_KEY_PLAYBACK_C2        0x70E7u /* playback APP_INPUT event used by Pilot Share */
 #define SIGMA_KEY_C3_TRIGGER         SIGMA_KEY_C2 /* shooting-mode custom/delete trigger */
 #define SIGMA_KEY_AF_ON              0x0F000004u
 

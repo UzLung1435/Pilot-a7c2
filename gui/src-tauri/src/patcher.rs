@@ -1274,6 +1274,23 @@ struct PilotDsoManifest {
     #[serde(default)]
     size_bytes: u64,
     sha256: String,
+    #[serde(default)]
+    notes: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PilotDsoUpdateInfo {
+    pub model_id: String,
+    pub dso_soname: String,
+    pub dso_path: String,
+    pub has_update: bool,
+    pub latest_version: String,
+    pub release_tag: String,
+    pub current_sha256: String,
+    pub latest_sha256: String,
+    pub size_bytes: u64,
+    pub notes: String,
 }
 
 fn emit_ap_log(app: &AppHandle, stream: &str, line: &str) {
@@ -1295,12 +1312,65 @@ fn sha256_hex_bytes(data: &[u8]) -> String {
 
 fn is_valid_aarch64_elf64(data: &[u8]) -> bool {
     data.len() >= 64
-        && data.len() <= 65536
+        && data.len() <= 1024 * 1024
         && &data[0..4] == b"\x7fELF"
         && data[4] == 2
         && data[5] == 1
         && data[18] == 0xb7
         && data[19] == 0x00
+}
+
+pub fn check_pilot_dso_update(model_id: Option<String>) -> Result<PilotDsoUpdateInfo, String> {
+    let (vendor, _) =
+        find_pilot_roots().ok_or_else(|| "未定位到 Pilot 运行环境".to_string())?;
+    let (profile, _) = resolve_active_profile(&vendor, model_id.as_deref());
+    let local_pilot = vendor.join("build").join(&profile.dso_soname);
+    let manifest_url = format!(
+        "https://raw.githubusercontent.com/Himpq/Pilot/main/targets/{}/pilot.json",
+        profile.id
+    );
+
+    let out = run_curl(&[
+        "-fsSL",
+        "--connect-timeout",
+        "8",
+        "--max-time",
+        "15",
+        &manifest_url,
+    ])?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(format!("获取 {} 清单失败: {err}", profile.dso_soname));
+    }
+    let body = out.stdout.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&out.stdout);
+    let manifest: PilotDsoManifest = serde_json::from_slice(body)
+        .map_err(|e| format!("解析 {} 清单失败: {e}", profile.dso_soname))?;
+    let expected_sha = manifest.sha256.trim().to_lowercase();
+    if expected_sha.len() != 64 {
+        return Err("远端 pilot.json 中的 sha256 无效".to_string());
+    }
+
+    let current_sha = fs::read(&local_pilot)
+        .map(|b| sha256_hex_bytes(&b))
+        .unwrap_or_default();
+    let latest_version = if !manifest.version.is_empty() {
+        manifest.version.clone()
+    } else {
+        manifest.release_tag.clone()
+    };
+
+    Ok(PilotDsoUpdateInfo {
+        model_id: profile.id,
+        dso_soname: profile.dso_soname,
+        dso_path: profile.dso_path,
+        has_update: current_sha != expected_sha,
+        latest_version,
+        release_tag: manifest.release_tag,
+        current_sha256: current_sha,
+        latest_sha256: expected_sha,
+        size_bytes: manifest.size_bytes,
+        notes: manifest.notes,
+    })
 }
 
 fn run_curl(args: &[&str]) -> Result<std::process::Output, String> {

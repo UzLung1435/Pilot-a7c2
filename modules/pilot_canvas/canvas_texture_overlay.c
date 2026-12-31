@@ -31,6 +31,8 @@ typedef struct {
     int x, y, dst_width, dst_height;
     u8 alpha;
     u64 generation;
+    int dirty_full;
+    u16 dirty_y0, dirty_y1;
 
     /* Native ImageData is created and updated on the UI thread. */
     u8 image[256];
@@ -104,6 +106,9 @@ static int tex_ensure_image_ui(CanvasTextureLayer *layer, u16 req_w, u16 req_h)
     layer->image_width = aligned_w;
     layer->image_height = req_h;
     layer->image_id = res_id;
+    layer->dirty_full = 1;
+    layer->dirty_y0 = 0u;
+    layer->dirty_y1 = req_h;
     mlogf("CANVAS_TEX created fmt=7 %ux%u res_id=0x%x",
           (unsigned)aligned_w, (unsigned)req_h, (unsigned)res_id);
     return 1;
@@ -164,16 +169,23 @@ static void tex_on_render(PilotPanel *panel, PilotCanvas *c)
         }
         size_t dst_stride = (size_t)row_px * sizeof(u16);
         size_t src_stride = (size_t)src_w * sizeof(u16);
+        int upload_all = layer->dirty_full || layer->uploaded_generation == 0u ||
+                         layer->dirty_y1 <= layer->dirty_y0 || layer->dirty_y1 > src_h;
+        u16 copy_y0 = upload_all ? 0u : layer->dirty_y0;
+        u16 copy_y1 = upload_all ? src_h : layer->dirty_y1;
         u8 *dp = dst;
         const u8 *sp = (const u8 *)layer->staging;
-        for (u16 y = 0; y < src_h; ++y) {
+        for (u16 y = copy_y0; y < copy_y1; ++y) {
             memcpy(dp + (size_t)y * dst_stride, sp + (size_t)y * src_stride, src_stride);
             if (dst_stride > src_stride)
                 memset(dp + (size_t)y * dst_stride + src_stride, 0, dst_stride - src_stride);
         }
         (void)g_sym.bmp_write_unlock(bmp);
         layer->uploaded_generation = gen;
-        canvas_scope_trace_end("scope_tex_upload", start_us, cpu_us, (int)src_w * src_h * 2);
+        layer->dirty_full = 0;
+        layer->dirty_y0 = 0u;
+        layer->dirty_y1 = 0u;
+        canvas_scope_trace_end("scope_tex_upload", start_us, cpu_us, (int)src_w * (copy_y1 - copy_y0) * 2);
     }
     u32 res_id = layer->image_id;
     PilotCanvasLayer first = layer->first_submit ? layer->handle : 0;
@@ -350,7 +362,83 @@ static PilotStatus tex_blit(CanvasTextureLayer *layer, PilotCanvasLayer handle,
             memcpy(layer->staging + (size_t)row * frame->width, pixels + (size_t)row * stride,
                    (size_t)frame->width * sizeof(*pixels));
     }
+    layer->dirty_full = 1;
+    layer->dirty_y0 = 0u;
+    layer->dirty_y1 = frame->height;
     set_frame_locked(layer, frame, dst_width, dst_height);
+    PilotPanel *panel = layer->panel;
+    pthread_mutex_unlock(&g_tex_lock);
+    canvas_panel_invalidate(panel, 0);
+    return PILOT_STATUS_OK;
+}
+
+static PilotStatus shared_blit_rect(PilotCanvasLayer handle,
+                                    const PilotCanvasLayerFrame *frame,
+                                    const u16 *pixels, size_t stride,
+                                    int dirty_x, int dirty_y,
+                                    int dirty_w, int dirty_h)
+{
+    if (!valid_frame(frame) || !pixels || stride < frame->width ||
+        stride > SIZE_MAX / sizeof(*pixels) / frame->height) {
+        return PILOT_STATUS_INVALID_ARGUMENT;
+    }
+
+    int dx0 = dirty_x < 0 ? 0 : dirty_x;
+    int dy0 = dirty_y < 0 ? 0 : dirty_y;
+    int dx1 = dirty_x + dirty_w;
+    int dy1 = dirty_y + dirty_h;
+    if (dirty_w <= 0 || dirty_h <= 0)
+        return PILOT_STATUS_OK;
+    if (dx1 > (int)frame->width) dx1 = (int)frame->width;
+    if (dy1 > (int)frame->height) dy1 = (int)frame->height;
+    if (dx0 >= dx1 || dy0 >= dy1)
+        return PILOT_STATUS_OK;
+
+    CanvasTextureLayer *layer = find_layer(handle);
+    if (!layer)
+        return PILOT_STATUS_NOT_FOUND;
+
+    size_t bytes = (size_t)frame->width * frame->height * sizeof(*pixels);
+    pthread_mutex_lock(&g_tex_lock);
+    if (layer->handle != handle) {
+        pthread_mutex_unlock(&g_tex_lock);
+        return PILOT_STATUS_NOT_FOUND;
+    }
+    int need_full = !layer->active || !layer->staging ||
+                    layer->width != frame->width || layer->height != frame->height ||
+                    layer->staging_capacity < bytes;
+    if (!reserve_pixels(&layer->staging, &layer->staging_capacity, bytes)) {
+        pthread_mutex_unlock(&g_tex_lock);
+        return PILOT_STATUS_SYSTEM;
+    }
+    if (need_full) {
+        if (stride == frame->width) {
+            memcpy(layer->staging, pixels, bytes);
+        } else {
+            for (u16 row = 0; row < frame->height; ++row)
+                memcpy(layer->staging + (size_t)row * frame->width,
+                       pixels + (size_t)row * stride,
+                       (size_t)frame->width * sizeof(*pixels));
+        }
+        layer->dirty_full = 1;
+        layer->dirty_y0 = 0u;
+        layer->dirty_y1 = frame->height;
+    } else {
+        size_t span_bytes = (size_t)(dx1 - dx0) * sizeof(*pixels);
+        for (int row = dy0; row < dy1; ++row) {
+            memcpy(layer->staging + (size_t)row * frame->width + (size_t)dx0,
+                   pixels + (size_t)row * stride + (size_t)dx0,
+                   span_bytes);
+        }
+        if (layer->uploaded_generation == layer->generation) {
+            layer->dirty_y0 = (u16)dy0;
+            layer->dirty_y1 = (u16)dy1;
+        } else {
+            if ((u16)dy0 < layer->dirty_y0) layer->dirty_y0 = (u16)dy0;
+            if ((u16)dy1 > layer->dirty_y1) layer->dirty_y1 = (u16)dy1;
+        }
+    }
+    set_frame_locked(layer, frame, frame->width, frame->height);
     PilotPanel *panel = layer->panel;
     pthread_mutex_unlock(&g_tex_lock);
     canvas_panel_invalidate(panel, 0);
@@ -429,6 +517,9 @@ static PilotStatus shared_draw(PilotCanvasLayer handle, const PilotCanvasLayerFr
     layer->staging_capacity = layer->scratch_capacity;
     layer->scratch = previous;
     layer->scratch_capacity = previous_capacity;
+    layer->dirty_full = 1;
+    layer->dirty_y0 = 0u;
+    layer->dirty_y1 = placement.height;
     set_frame_locked(layer, &placement, placement.width, placement.height);
     PilotPanel *panel = layer->panel;
     pthread_mutex_unlock(&g_tex_lock);
@@ -443,6 +534,9 @@ static PilotStatus shared_hide(PilotCanvasLayer handle, int destroy)
     if (!layer)
         return PILOT_STATUS_NOT_FOUND;
     layer->active = 0;
+    layer->dirty_full = 1;
+    layer->dirty_y0 = 0u;
+    layer->dirty_y1 = 0u;
     if (destroy) {
         layer->handle = 0;
         free(layer->staging);
@@ -468,6 +562,16 @@ const PilotSharedCanvas *pilot_shared_canvas_v1(void)
         .clear = shared_clear, .destroy = shared_destroy,
     };
     return &canvas;
+}
+
+__attribute__((visibility("default")))
+const PilotSharedCanvasExt *pilot_shared_canvas_ext_v1(void)
+{
+    static const PilotSharedCanvasExt ext = {
+        .struct_size = sizeof(PilotSharedCanvasExt),
+        .blit_rect = shared_blit_rect,
+    };
+    return &ext;
 }
 __attribute__((visibility("default")))
 PilotStatus pilot_canvas_overlay_set_rgba4444_v1(

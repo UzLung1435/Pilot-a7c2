@@ -1,5 +1,7 @@
 # PPLUTs Still
 
+[Deutsch](README.de.md)
+
 为 Sony α6700（ILCE-6700，固件 2.00）的照片模式开放 `PPLUT1`–`PPLUT4`。在相机原厂菜单里导入并分配 `.cube` LUT 后，可在拍照时选用同一套 LUT。照片和实时取景的 LUT 可分别控制。
 
 ![照片模式下选择 PPLUT4](./PPLUTs_Sample.png)

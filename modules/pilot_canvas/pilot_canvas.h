@@ -93,6 +93,7 @@ typedef struct {
 #define PILOT_CANVAS_OVERLAY_SET_RGBA4444_SYMBOL "pilot_canvas_overlay_set_rgba4444_v1"
 #define PILOT_CANVAS_OVERLAY_CLEAR_SYMBOL "pilot_canvas_overlay_clear_v1"
 #define PILOT_SHARED_CANVAS_SYMBOL "pilot_shared_canvas_v1"
+#define PILOT_SHARED_CANVAS_EXT_SYMBOL "pilot_shared_canvas_ext_v1"
 #define PILOT_CANVAS_SET_S2_INTERCEPTOR_SYMBOL "pilot_canvas_set_s2_interceptor_v1"
 #define PILOT_CANVAS_SET_TEXT_SUPPRESSED_SYMBOL "pilot_canvas_set_text_suppressed_v1"
 #define PILOT_CANVAS_RUN_ON_UI_SYMBOL "pilot_canvas_run_on_ui_v1"
@@ -293,12 +294,33 @@ static inline PilotStatus pilot_canvas_overlay_clear(void)
     return fn.function();
 }
 
+/* Optional dirty-rect extension exported by newer pilot_canvas.so builds. */
+typedef struct {
+    size_t struct_size;
+    PilotStatus (*blit_rect)(PilotCanvasLayer layer,
+                             const PilotCanvasLayerFrame *frame,
+                             const uint16_t *pixels, size_t stride,
+                             int dirty_x, int dirty_y,
+                             int dirty_w, int dirty_h);
+} PilotSharedCanvasExt;
+typedef const PilotSharedCanvasExt *(*PilotSharedCanvasExtFn)(void);
+
 /* Resolve once and share the returned service. Each handle owns one LV layer. */
 static inline const PilotSharedCanvas *pilot_shared_canvas(void)
 {
     union { void *object; PilotSharedCanvasFn function; } fn;
     fn.object = dlsym(RTLD_DEFAULT, PILOT_SHARED_CANVAS_SYMBOL);
     return fn.object ? fn.function() : NULL;
+}
+
+static inline const PilotSharedCanvasExt *pilot_shared_canvas_ext(void)
+{
+    union { void *object; PilotSharedCanvasExtFn function; } fn;
+    fn.object = dlsym(RTLD_DEFAULT, PILOT_SHARED_CANVAS_EXT_SYMBOL);
+    if (!fn.object)
+        return NULL;
+    const PilotSharedCanvasExt *ext = fn.function();
+    return (ext && ext->struct_size >= sizeof(PilotSharedCanvasExt)) ? ext : NULL;
 }
 
 static inline PilotStatus pilot_canvas_set_s2_interceptor(PilotCanvasS2InterceptFn cb, void *user)

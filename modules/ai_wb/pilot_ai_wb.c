@@ -6,7 +6,7 @@
 #include "pilot_sdk.h"
 #include "ai_wb_backend.h"
 #include "ai_wb_backend_impl.h"
-#include "../menu_ui/pilot_ui_registry.h"
+#include "localization.h"
 
 #include <dlfcn.h>
 #include <errno.h>
@@ -81,12 +81,6 @@ static const PilotConfigSchema kAiWbCfgSchema =
 
 static const uint32_t kAlphaLevels[4] = { 64u, 128u, 192u, 256u };
 static const float    kMaxShifts[3]   = { 0.10f, 0.15f, 0.25f };
-
-static const char *const kStrengthChoicesEn[5] = { "Auto", "25%", "50%", "75%", "100%" };
-static const char *const kStrengthChoicesZh[5] = { "自动", "25%", "50%", "75%", "100%" };
-static const char *const kShiftChoices[3]      = { "±10%", "±15%", "±25%" };
-static const char *const kModeChoicesEn[3]     = { "Fast", "Balanced", "Multi-stage" };
-static const char *const kModeChoicesZh[3]     = { "快速", "均衡", "多级" };
 
 static PilotUiOption g_ui_opts[4];
 
@@ -201,25 +195,6 @@ static PilotUiOption g_ui_opts[4] = {
     { .label = "Strength",  .kind = PILOT_UI_OPT_ENUM, .value = 0,                     .choices = kStrengthChoicesEn, .choice_count = 5u, .on_change = on_opt_change, .user = (void *)(intptr_t)1 },
     { .label = "Max Shift", .kind = PILOT_UI_OPT_ENUM, .value = 1,                     .choices = kShiftChoices,      .choice_count = 3u, .on_change = on_opt_change, .user = (void *)(intptr_t)2 },
     { .label = "Mode",      .kind = PILOT_UI_OPT_ENUM, .value = AI_WB_MODE_MULTISTAGE, .choices = kModeChoicesEn,     .choice_count = 3u, .on_change = on_opt_change, .user = (void *)(intptr_t)3 },
-};
-
-static const PilotUiOptionText kTextsEn[4] = {
-    { .label = "AI WB" },
-    { .label = "Strength",  .choices = kStrengthChoicesEn },
-    { .label = "Max Shift", .choices = kShiftChoices },
-    { .label = "Mode",      .choices = kModeChoicesEn },
-};
-
-static const PilotUiOptionText kTextsZh[4] = {
-    { .label = "AI 白平衡" },
-    { .label = "融合强度", .choices = kStrengthChoicesZh },
-    { .label = "最大幅度", .choices = kShiftChoices },
-    { .label = "算法模式", .choices = kModeChoicesZh },
-};
-
-static const PilotUiLangTexts kUiLangs[2] = {
-    { .language = "en", .items = kTextsEn, .item_count = 4u },
-    { .language = "zh", .items = kTextsZh, .item_count = 4u },
 };
 
 static void register_ui_menu(void)

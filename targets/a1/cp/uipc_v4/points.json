@@ -1,0 +1,44 @@
+{
+  "schema": "pilot.cp-points.v1",
+  "title": "ILCE-1 4.00 CP UIPC v4 Stage-1 NOR points",
+  "attribution": {
+    "points_research": "Abyjon (https://github.com/Abyjon/Sony-A1-Plugin)",
+    "protocol": "UIPC v4, originated by Himpq/Pilot",
+    "license": "GPL-3.0-only"
+  },
+  "target": { "model": "Sony ILCE-1 (α1)", "firmware": "4.00",
+              "ap": "Cortex-A35 Linux AArch64", "cp": "Cortex-A9 RTOS ARM32",
+              "cp_boot": "OSPI NOR (18 MiB), not eMMC" },
+  "uipc_route": "0x90030001",
+  "uipc_cmd": "0x7E",
+  "nor_sectors": [
+    { "id": "S1", "nor_offset": "0x00200000", "sector_index": "0x200",
+      "cp_va": "0x001084EC", "change": "1 B: 0x0D -> 0x0F (.rodata XN=0, stays read-only)",
+      "stock_md5": "260d135bda931b1b42c08115648000c0",
+      "patched_md5": "0d9afe2f877d928345bb40378a33ba04" },
+    { "id": "S2", "nor_offset": "0x00517000", "sector_index": "0x517",
+      "cp_va": "0x0041F000", "change": "4 B: 18b10528 -> 22f3b09d (ReceiverTaskFunc b.w #0x00f41b64)",
+      "stock_md5": "4495cfb11496ec073bef2f10ed8b2963",
+      "patched_md5": "e092220d340d921b73ae2f4f8599e578" },
+    { "id": "S3", "nor_offset": "0x01039000", "sector_index": "0x1039",
+      "cp_va": "0x00F41B64", "change": "844 B handler in .rodata tail zero area",
+      "stock_md5": "80f09313e4ae66dedb53236c40d0aa08",
+      "patched_md5": "f203c6eb2fc6070f3024ce3997a90224" }
+  ],
+  "install_order": "S3 (dormant code) -> S1 (XN=0) -> S2 (hook last); rollback reverse",
+  "restore_order": "S2 (unhook) -> S1 (XN=1) -> S3 (zero)",
+  "guards": "erase readback 4 KiB 0xFF; write readback MD5; ud_wbi_drop.elf + double sync",
+  "whitelist": ["BOOT_GAP 0x0010a000..0x00128000", "EXEC_MAP", "DATA_MAP", "BSS_MAP", "L2_MB1"],
+  "protected": ["0x010c0000", "handler 0x00f41b64..0x00f41f40"],
+  "ap_loader": {
+    "mechanism": "bootin.elf 3p preload: /setting/mode/dmode=3p, /setting/mode/preload=/usr/tool/libefence.so",
+    "note": "LD_PRELOAD only for /usr/bin/im.elf; /etc/ld.so.preload untouched"
+  },
+  "cp_ram_pages": [
+    { "page": 0, "va": "0x0010A000", "use": "30 fps pre-capture ring engine" },
+    { "page": 1, "va": "0x0010B000", "use": "AI recognition box/point injection" },
+    { "page": 2, "va": "0x00113000", "use": "H10 STAPLE re-anchor + full-time DMF" },
+    { "page": 3, "va": "0x00114000", "use": "FL2/FL3 creative look engine" },
+    { "page": 4, "va": "0x00118000", "use": "R21 third-party lens AF-C 30 fps (bblabu123)" }
+  ]
+}

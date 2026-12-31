@@ -7,10 +7,12 @@
 #include "pilot_mod_util.h"
 #include "pilot_ui.h"
 
+#include <dlfcn.h>
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <time.h>
 
 PILOT_MODULE_META("sigma_ui", "0.1.0-test.7", "live_ui=1 playback=1")
@@ -147,6 +149,12 @@ static const char *const k_mode_choices_zh[] = {
     "按键嗅探 (Sniffer)",
 };
 
+static const char *const k_mode_choices_de[] = {
+    "Aus",
+    "Pilot-Schnellmenü",
+    "Tastentest",
+};
+
 static const char *const k_trigger_choices_en[] = {
     "Hold Fn",
     "Hold MENU",
@@ -165,6 +173,15 @@ static const char *const k_trigger_choices_zh[] = {
     "长按 AF-ON",
 };
 
+static const char *const k_trigger_choices_de[] = {
+    "Fn halten",
+    "MENU halten",
+    "C1 drücken",
+    "C3 halten",
+    "Fn drücken",
+    "AF-ON halten",
+};
+
 static const char *const k_dial_role_choices_en[] = {
     "Navigate",
     "Adjust Value",
@@ -177,6 +194,12 @@ static const char *const k_dial_role_choices_zh[] = {
     "无",
 };
 
+static const char *const k_dial_role_choices_de[] = {
+    "Navigieren",
+    "Wert ändern",
+    "Keine",
+};
+
 static const char *const k_toggle_choices_en[] = {
     "Off",
     "On",
@@ -185,6 +208,11 @@ static const char *const k_toggle_choices_en[] = {
 static const char *const k_toggle_choices_zh[] = {
     "关闭",
     "开启",
+};
+
+static const char *const k_toggle_choices_de[] = {
+    "Aus",
+    "Ein",
 };
 
 static const PilotUiOptionText k_sigma_texts_en[] = {
@@ -205,9 +233,19 @@ static const PilotUiOptionText k_sigma_texts_zh[] = {
     { .label = "嗅探 OSD 显示",.choices = k_toggle_choices_zh },
 };
 
+static const PilotUiOptionText k_sigma_texts_de[] = {
+    { .label = "SigmaUI-Modus", .choices = k_mode_choices_de },
+    { .label = "Aufruf", .choices = k_trigger_choices_de },
+    { .label = "Vorderes Rad", .choices = k_dial_role_choices_de },
+    { .label = "Hinteres Rad", .choices = k_dial_role_choices_de },
+    { .label = "Steuerrad", .choices = k_dial_role_choices_de },
+    { .label = "Tastentest-Anzeige", .choices = k_toggle_choices_de },
+};
+
 static const PilotUiLangTexts k_sigma_langs[] = {
     { .language = "en", .items = k_sigma_texts_en, .item_count = 6 },
     { .language = "zh", .items = k_sigma_texts_zh, .item_count = 6 },
+    { .language = "de", .items = k_sigma_texts_de, .item_count = 6 },
 };
 
 static void on_opt_trigger(PilotUiOption *opt, void *user);
@@ -379,12 +417,40 @@ static void log_event(const SigmaInputEvent *ev)
     }
 }
 
+static uint64_t worker_now_ms(void)
+{
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+        return 0u;
+    return (uint64_t)ts.tv_sec * 1000ull + (uint64_t)ts.tv_nsec / 1000000ull;
+}
+
+static void wait_for_canvas_ready(void)
+{
+    typedef int (*CanvasReadyFn)(void);
+    void *sym = dlsym(RTLD_DEFAULT, "pilot_canvas_hooks_ready_v1");
+    CanvasReadyFn ready_fn = NULL;
+    if (sym && sizeof(ready_fn) == sizeof(sym))
+        memcpy(&ready_fn, &sym, sizeof(ready_fn));
+    if (ready_fn) {
+        for (int i = 0; i < 300; ++i) { /* up to 6s, 20ms step */
+            if (ready_fn())
+                return;
+            sleep_ms(20u);
+        }
+        return;
+    }
+    /* Fallback for older pilot_canvas.so without readiness export. */
+    sleep_ms(600u);
+}
+
 static void *sigma_worker(void *arg)
 {
     (void)arg;
-    /* Delay briefly so pilot_canvas.so finishes its canvas_install_shutter_input()
-     * GOT check before SigmaUI chains onto APPFW_GOT_INPUT_RECEIVE. */
-    sleep_ms(600u);
+    (void)setpriority(PRIO_PROCESS, 0, -10);
+    /* Wait for pilot_canvas.so probe & hook installation so SigmaUI chains
+     * cleanly over Canvas touch/input GOT slots and tex_overlay is ready. */
+    wait_for_canvas_ready();
 
     uintptr_t next_fn = 0;
     int installed = sigma_input_install(g_api, &next_fn);
@@ -403,12 +469,21 @@ static void *sigma_worker(void *arg)
     sigma_overlay_on_mode_change(g_cfg.mode);
 
     uint64_t last_dropped = 0;
+    uint64_t next_fg_check_ms = 0;
     for (;;) {
         SigmaInputEvent ev;
         int mode = sigma_input_get_mode();
-        if (mode == SIGMA_MODE_MENU && sigma_menu_is_open() && !sigma_input_regular_allowed()) {
-            sigma_menu_close();
-            sigma_input_set_menu_open(0, 0);
+        if (mode == SIGMA_MODE_MENU && sigma_menu_is_open()) {
+            uint64_t now = worker_now_ms();
+            if (now >= next_fg_check_ms) {
+                next_fg_check_ms = now + 100u;
+                if (!sigma_input_regular_allowed()) {
+                    sigma_menu_close();
+                    sigma_input_set_menu_open(0, 0);
+                }
+            }
+        } else {
+            next_fg_check_ms = 0;
         }
         if (mode == SIGMA_MODE_MENU && !sigma_menu_is_open() && !sigma_pb_opened()) {
             int hold = sigma_input_poll_hold_trigger();

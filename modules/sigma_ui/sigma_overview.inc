@@ -3,11 +3,11 @@ enum { OV_TRIGGER, OV_FRONT, OV_REAR, OV_WHEEL, OV_LOG, OV_COUNT };
 static const char *ov_label(int row)
 {
     switch (row) {
-    case OV_TRIGGER: return sigma_tr("Trigger",       "呼出方式");
-    case OV_FRONT:   return sigma_tr("Front Dial",    "前拨轮");
-    case OV_REAR:    return sigma_tr("Rear Dial",     "后拨轮");
-    case OV_WHEEL:   return sigma_tr("Control Wheel", "控制转盘");
-    case OV_LOG:     return sigma_tr("Input Log",     "输入日志");
+    case OV_TRIGGER: return sigma_tr("Trigger",       "呼出方式", "Aufruf");
+    case OV_FRONT:   return sigma_tr("Front Dial",    "前拨轮", "Vorderes Rad");
+    case OV_REAR:    return sigma_tr("Rear Dial",     "后拨轮", "Hinteres Rad");
+    case OV_WHEEL:   return sigma_tr("Control Wheel", "控制转盘", "Steuerrad");
+    case OV_LOG:     return sigma_tr("Input Log",     "输入日志", "Eingabeprotokoll");
     default:         return "";
     }
 }
@@ -38,7 +38,7 @@ static int overview_value(int row)
 static const char *overview_name(int row, int value)
 {
     if (row == OV_TRIGGER) return trigger_mode_name(value);
-    if (row == OV_LOG) return value ? sigma_tr("On", "开启") : sigma_tr("Off", "关闭");
+    if (row == OV_LOG) return value ? sigma_tr("On", "开启", "Ein") : sigma_tr("Off", "关闭", "Aus");
     return dial_role_name(value);
 }
 
@@ -118,7 +118,7 @@ static void overview_on_render(const SigmaUiDrawCtx *ctx, const SigmaUiDrawOps *
         sigma_argb_draw_text_aa(fb, w, h, OV_X + 16, y + OV_H/2 + 8, label, &g_sigma_font_24,
                                 0, COL_TEXT_BRIGHT);
         if (picker && i != current) continue;
-        const char *val = picker ? sigma_tr("Current", "当前") : overview_name(i, overview_value(i));
+        const char *val = picker ? sigma_tr("Current", "当前", "Aktuell") : overview_name(i, overview_value(i));
         int vw = sigma_text_width_aa(val, &g_sigma_font_24, 0);
         sigma_argb_draw_text_aa(fb, w, h, OV_X + OV_W - (picker ? 16 : 36) - vw,
                                 y + OV_H/2 + 8, val, &g_sigma_font_24, 0, picker ? COL_GOOD : COL_ACCENT);

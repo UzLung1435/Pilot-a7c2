@@ -1,6 +1,6 @@
 #define _GNU_SOURCE
 #include "cp_still_image.h"
-#include "cp_target_a6700_fw200.h"
+#include "cp_targets/cp_target_a6700_fw200.h"
 
 #include <assert.h>
 #include <stdio.h>

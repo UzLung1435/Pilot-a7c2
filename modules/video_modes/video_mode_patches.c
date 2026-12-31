@@ -1,11 +1,12 @@
 #define _GNU_SOURCE
 #include "video_mode_patches.h"
 #include "og_ddx.h"
-#include "cp_target_a6700_fw200.h"
+#include "cp_targets/cp_target_a6700_fw200.h"
 
 #include <fcntl.h>
 #include <stdlib.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #define VMOD_PATCH_MAX_BYTES        256u
@@ -142,6 +143,81 @@ static int run_cp_dcache_flush_locked(const PilotApi *api, uint32_t start_va, ui
     return (rc == PILOT_STATUS_OK && trigger_restored) ? 1 : 0;
 }
 
+int vmod_cp_lock_acquire(int *fd_out) {
+    (void)mkdir("/tmp_wbshd", 0755);
+    (void)mkdir("/tmp_wbshd/pilot", 0755);
+    return pilot_cpmem_lock_acquire(fd_out);
+}
+
+void vmod_cp_lock_release(int fd) {
+    pilot_cpmem_lock_release(fd);
+}
+
+static int run_cp_icache_flush_locked(const PilotApi *api) {
+    const PilotCpTargetConfig *cfg = &kPilotCpTarget_a6700_fw200;
+    const PilotCpMemApi *cp = api ? api->cp_mem : NULL;
+    uint8_t zeros[64];
+    uint8_t hook[4];
+
+    if (!cp || !cp->read || !cp->patch)
+        return 0;
+    if (!cfg->icache_flush_stub_bytes || cfg->icache_flush_stub_len == 0u ||
+        cfg->icache_flush_stub_len > sizeof(zeros) ||
+        cfg->icache_flush_stub_len > cfg->uipc_scratch_size)
+        return 0;
+    if (pilot_cpmem_encode_thumb2_branch(cfg->trigger_site_va, cfg->uipc_scratch_va, 1, hook) != 0)
+        return 0;
+
+    memset(zeros, 0, cfg->icache_flush_stub_len);
+    if (cp->patch((uint64_t)cfg->uipc_scratch_va, zeros,
+                  cfg->icache_flush_stub_bytes, cfg->icache_flush_stub_len) != PILOT_STATUS_OK)
+        return 0;
+
+    PilotStatus rc = cp->patch((uint64_t)cfg->trigger_site_va,
+                               cfg->trigger_orig_bytes, hook, sizeof(hook));
+    int trigger_restored = 0;
+    if (rc == PILOT_STATUS_OK) {
+        if (cp->patch((uint64_t)cfg->trigger_site_va,
+                      hook, cfg->trigger_orig_bytes, sizeof(hook)) == PILOT_STATUS_OK) {
+            trigger_restored = 1;
+        } else {
+            uint8_t cur4[4] = {0};
+            if (cp->read((uint64_t)cfg->trigger_site_va, cur4, sizeof(cur4)) == PILOT_STATUS_OK &&
+                memcmp(cur4, cfg->trigger_orig_bytes, sizeof(cur4)) == 0)
+                trigger_restored = 1;
+        }
+    } else {
+        uint8_t cur4[4] = {0};
+        if (cp->read((uint64_t)cfg->trigger_site_va, cur4, sizeof(cur4)) == PILOT_STATUS_OK) {
+            if (memcmp(cur4, cfg->trigger_orig_bytes, sizeof(cur4)) == 0) {
+                trigger_restored = 1;
+            } else if (memcmp(cur4, hook, sizeof(hook)) == 0) {
+                if (cp->patch((uint64_t)cfg->trigger_site_va,
+                              hook, cfg->trigger_orig_bytes, sizeof(hook)) == PILOT_STATUS_OK)
+                    trigger_restored = 1;
+            }
+        }
+    }
+
+    if (trigger_restored)
+        (void)cp->patch((uint64_t)cfg->uipc_scratch_va,
+                        cfg->icache_flush_stub_bytes, zeros, cfg->icache_flush_stub_len);
+
+    return (rc == PILOT_STATUS_OK && trigger_restored) ? 1 : 0;
+}
+
+int vmod_cp_flush_icache_locked(const PilotApi *api) {
+    return run_cp_icache_flush_locked(api);
+}
+
+int vmod_cp_dcache_flush_range_locked(const PilotApi *api, uint32_t start_va, uint32_t end_va) {
+    VmodCpSpan span = { start_va, end_va };
+    size_t n = coalesce_cp_spans(&span, 1u);
+    if (n == 0u)
+        return 1;
+    return run_cp_dcache_flush_locked(api, span.start_va, span.end_va);
+}
+
 int vmod_cp_dcache_flush_spans(const PilotApi *api, const VmodCpSpan *spans, size_t count) {
     if (!api || !spans || count == 0u)
         return 1;
@@ -157,7 +233,7 @@ int vmod_cp_dcache_flush_spans(const PilotApi *api, const VmodCpSpan *spans, siz
     }
 
     int lock_fd = -1;
-    if (pilot_cpmem_lock_acquire(&lock_fd) != 0) {
+    if (vmod_cp_lock_acquire(&lock_fd) != 0) {
         if (work != stack_buf) free(work);
         return 0;
     }
@@ -168,7 +244,7 @@ int vmod_cp_dcache_flush_spans(const PilotApi *api, const VmodCpSpan *spans, siz
             break;
         }
     }
-    pilot_cpmem_lock_release(lock_fd);
+    vmod_cp_lock_release(lock_fd);
     if (work != stack_buf) free(work);
     return ok;
 }
@@ -217,7 +293,7 @@ static int flush_journal_cp_range(size_t from_idx, size_t to_idx, const char *ph
     int ok = 1;
     if (n > 0u) {
         int lock_fd = -1;
-        if (pilot_cpmem_lock_acquire(&lock_fd) != 0) {
+        if (vmod_cp_lock_acquire(&lock_fd) != 0) {
             ok = 0;
         } else {
             for (size_t i = 0u; i < n; ++i) {
@@ -226,7 +302,7 @@ static int flush_journal_cp_range(size_t from_idx, size_t to_idx, const char *ph
                     break;
                 }
             }
-            pilot_cpmem_lock_release(lock_fd);
+            vmod_cp_lock_release(lock_fd);
         }
     }
     free(spans);
@@ -363,25 +439,40 @@ PilotStatus vmod_patch_cp(uint64_t address, const uint8_t *expected, const uint8
     if (len == 0 || len > sizeof(before))
         return PILOT_STATUS_RANGE;
     const PilotCpMemApi *cp = journal_api->cp_mem;
+    int lock_fd = -1;
+    if (vmod_cp_lock_acquire(&lock_fd) != 0)
+        return PILOT_STATUS_SYSTEM;
     PilotStatus rc = cp->read(address, before, len);
-    if (rc != PILOT_STATUS_OK)
+    if (rc != PILOT_STATUS_OK) {
+        vmod_cp_lock_release(lock_fd);
         return rc;
+    }
     if (memcmp(before, after, len) == 0) {
+        vmod_cp_lock_release(lock_fd);
         if (skipped) ++*skipped;
         return PILOT_STATUS_OK;
     }
-    if (expected && memcmp(before, expected, len) != 0)
+    if (expected && memcmp(before, expected, len) != 0) {
+        vmod_cp_lock_release(lock_fd);
         return PILOT_STATUS_CONFLICT;
-    if (!record_write(PATCH_CP, address, 0, before, after, len))
+    }
+    if (!record_write(PATCH_CP, address, 0, before, after, len)) {
+        vmod_cp_lock_release(lock_fd);
         return PILOT_STATUS_SYSTEM;
+    }
     rc = cp->patch(address, before, after, len);
     /* An unacknowledged code write can still be pending in CP's queue. */
     if (code && rc == PILOT_STATUS_IO)
         uncertain_cp_write = 1;
-    if (rc != PILOT_STATUS_OK)
+    if (rc != PILOT_STATUS_OK) {
+        vmod_cp_lock_release(lock_fd);
         return rc;
-    if (cp->read(address, readback, len) != PILOT_STATUS_OK || memcmp(readback, after, len) != 0)
+    }
+    if (cp->read(address, readback, len) != PILOT_STATUS_OK || memcmp(readback, after, len) != 0) {
+        vmod_cp_lock_release(lock_fd);
         return PILOT_STATUS_IO;
+    }
+    vmod_cp_lock_release(lock_fd);
     if (applied) ++*applied;
     return PILOT_STATUS_OK;
 }
@@ -416,9 +507,14 @@ static int restore_write(const struct PatchWrite *entry, int fd) {
         return 1;
     if (entry->region == PATCH_AVCAM)
         return write_avcam(fd, address, restored, len);
-    return cp->patch(address, current, restored, len) == PILOT_STATUS_OK &&
-           cp->read(address, current, len) == PILOT_STATUS_OK &&
-           memcmp(current, restored, len) == 0;
+    int lock_fd = -1;
+    if (vmod_cp_lock_acquire(&lock_fd) != 0)
+        return 0;
+    int ok = cp->patch(address, current, restored, len) == PILOT_STATUS_OK &&
+             cp->read(address, current, len) == PILOT_STATUS_OK &&
+             memcmp(current, restored, len) == 0;
+    vmod_cp_lock_release(lock_fd);
+    return ok;
 }
 
 int vmod_patch_rollback(size_t checkpoint) {

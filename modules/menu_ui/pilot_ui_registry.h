@@ -98,7 +98,8 @@ typedef struct PilotUiResolvedOptionText {
 enum {
     PILOT_UI_LANG_EN = 0,
     PILOT_UI_LANG_ZH = 1,
-    PILOT_UI_LANG_COUNT = 2
+    PILOT_UI_LANG_DE = 2,
+    PILOT_UI_LANG_COUNT = 3
 };
 
 #define PILOT_UI_REGISTER_OPTIONS_SYMBOL   "pilot_ui_register_options_v1"
@@ -363,8 +364,10 @@ static inline const char *pilot_ui_get_language_code(void)
         PilotUiGetLangCodeFn function;
     } resolved;
     resolved.object = dlsym(RTLD_DEFAULT, PILOT_UI_GET_LANG_CODE_SYMBOL);
-    if (!resolved.object)
-        return (pilot_ui_get_language() == PILOT_UI_LANG_ZH) ? "zh" : "en";
+    if (!resolved.object) {
+        int id = pilot_ui_get_language();
+        return id == PILOT_UI_LANG_DE ? "de" : id == PILOT_UI_LANG_ZH ? "zh" : "en";
+    }
     const char *code = resolved.function();
     return (code && code[0]) ? code : "en";
 }

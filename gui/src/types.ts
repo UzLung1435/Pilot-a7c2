@@ -251,3 +251,37 @@ export interface InstalledFilterItem {
   unit0d?: string;
   gamma?: string;
 }
+
+export interface PilotDsoUpdateInfo {
+  modelId: string;
+  dsoSoname: string;
+  dsoPath: string;
+  hasUpdate: boolean;
+  latestVersion: string;
+  releaseTag: string;
+  currentSha256: string;
+  latestSha256: string;
+  sizeBytes: number;
+  notes: string;
+}
+
+export interface GlobalAnnouncement {
+  id: string;
+  enabled: boolean;
+  severity: "info" | "warning" | "critical" | string;
+  dismissible: boolean;
+  title: Record<string, string>;
+  body: Record<string, string>;
+  url: string;
+  linkLabel: Record<string, string>;
+}
+
+export interface ReleaseNotesInfo {
+  title: string;
+  tag: string;
+  publishedAt: string;
+  body: string;
+  htmlUrl: string;
+  prerelease: boolean;
+  author: string;
+}

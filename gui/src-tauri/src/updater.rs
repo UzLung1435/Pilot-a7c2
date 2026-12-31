@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -13,7 +14,57 @@ const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 const GUI_VERSION_URL: &str =
     "https://raw.githubusercontent.com/Himpq/Pilot/main/gui/version.json";
+const GLOBAL_ANNOUNCEMENT_URL: &str =
+    "https://raw.githubusercontent.com/Himpq/Pilot/main/gui/announcement.json";
 const GUI_RELEASES_URL: &str = "https://github.com/Himpq/Pilot/releases";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GlobalAnnouncement {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub severity: String,
+    #[serde(default = "default_dismissible")]
+    pub dismissible: bool,
+    #[serde(default)]
+    pub title: HashMap<String, String>,
+    #[serde(default)]
+    pub body: HashMap<String, String>,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default, alias = "link_label")]
+    pub link_label: HashMap<String, String>,
+}
+
+fn default_dismissible() -> bool {
+    true
+}
+
+pub fn fetch_global_announcement() -> Result<Option<GlobalAnnouncement>, String> {
+    let out = run_curl(&[
+        "-fsSL",
+        "--connect-timeout",
+        "8",
+        "--max-time",
+        "15",
+        GLOBAL_ANNOUNCEMENT_URL,
+    ])?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(format!("获取全局公告失败: {err}"));
+    }
+    let body = out.stdout.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&out.stdout);
+    let ann: GlobalAnnouncement =
+        serde_json::from_slice(body).map_err(|e| format!("解析 announcement.json 失败: {e}"))?;
+    let has_body = ann.body.values().any(|v| !v.trim().is_empty());
+    if !ann.enabled || ann.id.trim().is_empty() || !has_body {
+        return Ok(None);
+    }
+    Ok(Some(ann))
+}
 
 #[derive(Debug, Deserialize)]
 struct RemoteGuiManifest {

@@ -17,10 +17,10 @@ static int playing = 1, presents, hides, fail_hide;
 #define pilot_appfw_read_playback_unique_id(a,b,c,d) (photo)
 #define pilot_ux_overlay_init(a,b) 0
 #define pilot_ux_overlay_present_argb8888(...) (++presents, 0)
+#define pilot_ux_overlay_present_rgba4444(...) (++presents, 0)
 #define pilot_ux_overlay_hide(a) (++hides, fail_hide ? -10 : 0)
-static int test_zh;
-#define sigma_is_zh() test_zh
-#define sigma_tr(a,b) (test_zh ? (b) : (a))
+static const char *test_language = "en";
+const char *pilot_ui_get_language_code_v1(void) { return test_language; }
 #include "../sigma_playback.c"
 #include "../../pilot_share/share_ui.h"
 
@@ -57,8 +57,8 @@ static int snapshot(SigmaPbView *v, int reload, int zh)
 }
 static const SigmaPbTool tool = {sizeof(tool),"one","One",enter,leave,snapshot,select_row};
 static const SigmaPbTool other = {sizeof(other),"two","Two",enter,leave,snapshot,select_row};
-static uint32_t press[SIGMA_INPUT_WORDS] = {PILOT_A6700_PLAYBACK_C2,0,1};
-static uint32_t release[SIGMA_INPUT_WORDS] = {PILOT_A6700_PLAYBACK_C2};
+static uint32_t press[SIGMA_INPUT_WORDS] = {SIGMA_KEY_PLAYBACK_C2,0,1};
+static uint32_t release[SIGMA_INPUT_WORDS] = {SIGMA_KEY_PLAYBACK_C2};
 static void *pending;
 static int receive(unsigned q, void **msg, long t)
 {
@@ -127,7 +127,7 @@ int main(void)
     assert(!strcmp(sigma_key_name(SIGMA_KEY_DELETE, SIGMA_SRC_APP_INPUT), "DEL_C3"));
     assert(feed(press)==press);
     playing=1;
-    assert(PILOT_A6700_PLAYBACK_C2 == 0x70E7u);
+    assert(SIGMA_KEY_PLAYBACK_C2 == 0x70E7u);
     assert(!strcmp(sigma_key_name(press[0], SIGMA_SRC_APP_INPUT), "PB_C2"));
     assert(!feed(press) && feed(release)==press && feed(NULL)==release);
     assert(!feed(press));
@@ -187,7 +187,7 @@ int main(void)
         assert(!opened && !hide && !sigma_input_is_menu_open());
     }
     uint32_t buttons[] = {SIGMA_KEY_FN, SIGMA_KEY_C1, SIGMA_KEY_AEL, SIGMA_KEY_AF_ON,
-                          SIGMA_KEY_C2, PILOT_A6700_PLAYBACK_C2};
+                          SIGMA_KEY_C2, SIGMA_KEY_PLAYBACK_C2};
     for (int i = 0; i < 6; ++i) {
         sigma_pb_open();
         sigma_pb_tick();
@@ -272,7 +272,7 @@ int main(void)
      * so every consumed key and native shutter/playback pair are exercised. */
     const uint32_t done_keys[] = {SIGMA_KEY_CENTER, SIGMA_KEY_RIGHT, SIGMA_KEY_UP,
         SIGMA_KEY_DOWN, SIGMA_KEY_MENU, SIGMA_KEY_FN, SIGMA_KEY_C1, SIGMA_KEY_C2,
-        PILOT_A6700_PLAYBACK_C2, SIGMA_KEY_AF_ON, SIGMA_KEY_AEL, SIGMA_KEY_SHUTTER_HALF,
+        SIGMA_KEY_PLAYBACK_C2, SIGMA_KEY_AF_ON, SIGMA_KEY_AEL, SIGMA_KEY_SHUTTER_HALF,
         SIGMA_KEY_SHUTTER_FULL, SIGMA_KEY_PLAYBACK};
     for (size_t i=0; i<sizeof(done_keys)/sizeof(done_keys[0]); ++i) {
         if (!opened) { sigma_pb_open(); sigma_pb_tick(); }
@@ -294,7 +294,7 @@ int main(void)
     }
     /* Real tool registration -> root -> result snapshot -> button hit/key routing. */
     for (int n = 0; n < 6; ++n) {
-        test_zh = n & 1;
+        test_language = (const char *[]){"en", "zh", "de"}[n % 3];
         sigma_pb_open(); sigma_pb_tick(); key(SIGMA_KEY_CENTER);
         assert(share.job == PS_SCAN);
         share.job = 0; share.peers.count = 0; share.changed = 1;
@@ -318,6 +318,17 @@ int main(void)
             }
         }
         if (n == 0) {
+            /* Changing languages while the retry page is visible forces a redraw.
+             * The existing third-party snapshot ABI remains strictly EN/ZH. */
+            assert(language == SIGMA_LANG_EN);
+            test_language = "zh"; sigma_pb_tick();
+            assert(language == SIGMA_LANG_ZH);
+            assert(strcmp(view.headline, "未找到设备") == 0);
+            test_language = "de"; sigma_pb_tick();
+            assert(language == SIGMA_LANG_DE);
+            assert(strcmp(view.headline, "No device found") == 0);
+            test_language = "en"; sigma_pb_tick();
+            assert(language == SIGMA_LANG_EN);
             SigmaInputEvent click = {.source=SIGMA_SRC_TOUCH,.words={SIGMA_TOUCH_DOWN,
                 PB_UI_X + PB_ACTION_X + 12, PB_UI_Y + PB_ACTION_Y + 19, 0}};
             sigma_pb_event(&click);
@@ -391,7 +402,7 @@ int main(void)
     /* Real physical APP_INPUT codes, not symbolic values that could be reversed. */
     _Static_assert(SIGMA_KEY_C1 == 0x66u, "physical C1");
     _Static_assert(SIGMA_KEY_PLAYBACK == 0x1f7u, "physical playback");
-    _Static_assert(PILOT_A6700_PLAYBACK_C2 == 0x70e7u, "photo playback C2");
+    _Static_assert(SIGMA_KEY_PLAYBACK_C2 == 0x70e7u, "photo playback C2");
     SigmaInputEvent drained;
     while (sigma_input_pop(&drained)) {}
     uint32_t physical_c1[SIGMA_INPUT_WORDS] = {0x66u,0,1};

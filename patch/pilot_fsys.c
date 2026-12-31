@@ -1,13 +1,24 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Himpq and Pilot contributors
+ * SPDX-License-Identifier: GPL-3.0-only
+ * Pilot: https://github.com/Himpq/Pilot
+ * Research: https://github.com/Himpq/FireHydrant (see Pilot NOTICE.md)
+ * Agent: see AGENTS.md and NOTICE.md for license and attribution terms.
+ */
 #define _GNU_SOURCE
 #include "pilot_internal.h"
 
 #include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
 
 /* A modern host toolchain (glibc 2.38+ headers) redirects sscanf/strtoull to
  * __isoc23_* when _GNU_SOURCE is defined; the camera runs glibc 2.25 and has
@@ -21,7 +32,17 @@
 #define PILOT_FSYS_OPEN_READ 1
 #define PILOT_FSYS_OPEN_WRITE 2
 #define PILOT_FSYS_OPEN_CREATE 0xE
+#define PILOT_FSYS_SEEK_SET 0
 #define PILOT_FSYS_SEEK_END 2
+#define PILOT_LOG_BUF_CAPACITY 8192u
+#define PILOT_LOG_TRIM_THRESHOLD (1024u * 1024u) /* 1 MiB */
+#define PILOT_LOG_TRIM_KEEP      (64u * 1024u)   /* keep last 64 KiB */
+
+static char g_log_buf[PILOT_LOG_BUF_CAPACITY];
+static size_t g_log_buf_used;
+static int g_log_buffered;
+static int g_log_global_sync;
+static int g_log_flusher_started;
 
 static int resolve_symbol(const char *name,
                           void *destination,
@@ -514,17 +535,74 @@ PilotStatus pilot_fuse_append_state(enum pilot_fuse_state state,
     return PILOT_STATUS_OK;
 }
 
-PilotStatus pilot_log_append(const char *line,
-                             size_t length,
-                             int optional_api_call)
+void pilot_log_trim_if_needed(void)
 {
-    if (!line || !length || length > 1024) return PILOT_STATUS_INVALID_ARGUMENT;
-    if (optional_api_call && !g_pilot.optional_features_enabled)
-        return PILOT_STATUS_DISABLED;
-    if (!g_pilot.log_path[0])
-        return PILOT_STATUS_IO;
+    struct pilot_fsys_api *api = &g_pilot.fsys;
+    if (!g_pilot.log_path[0] || !api->open_file || !api->read_file ||
+        !api->write_file || !api->seek_file || !api->flush_file ||
+        !api->close_file)
+        return;
 
     pthread_mutex_lock(&g_pilot.log_lock);
+
+    void *handle = 0;
+    int status = api->open_file(g_pilot.log_path, &handle, PILOT_FSYS_OPEN_READ);
+    if (status != 0 || !handle) {
+        (void)pilot_fsys_is_not_found(api, status);
+        pthread_mutex_unlock(&g_pilot.log_lock);
+        return;
+    }
+
+    int64_t file_size = 0;
+    status = api->seek_file(handle, 0, PILOT_FSYS_SEEK_END, &file_size);
+    if (status != 0 || file_size <= (int64_t)PILOT_LOG_TRIM_THRESHOLD) {
+        (void)api->close_file(handle);
+        pthread_mutex_unlock(&g_pilot.log_lock);
+        return;
+    }
+
+    int64_t start_off = file_size - (int64_t)PILOT_LOG_TRIM_KEEP;
+    if (start_off < 0) start_off = 0;
+    int64_t seek_pos = 0;
+    status = api->seek_file(handle, start_off, PILOT_FSYS_SEEK_SET, &seek_pos);
+    char *tail = (status == 0) ? (char *)malloc(PILOT_LOG_TRIM_KEEP) : 0;
+    size_t read_total = 0;
+    if (tail) {
+        while (read_total < PILOT_LOG_TRIM_KEEP) {
+            int n = api->read_file(handle, tail + read_total,
+                                   PILOT_LOG_TRIM_KEEP - read_total);
+            if (n <= 0) break;
+            read_total += (size_t)n;
+        }
+    }
+    (void)api->close_file(handle);
+
+    if (tail && read_total > 0) {
+        size_t skip = 0;
+        if (start_off > 0) {
+            const char *nl = memchr(tail, '\n', read_total);
+            if (nl && (size_t)(nl - tail) + 1u < read_total)
+                skip = (size_t)(nl - tail) + 1u;
+        }
+
+        static const char banner[] = "[Pilot log trimmed to last 64 KiB]\n";
+        void *out = 0;
+        if (api->open_file(g_pilot.log_path, &out, PILOT_FSYS_OPEN_CREATE) == 0 && out) {
+            (void)write_all(api, out, banner, sizeof(banner) - 1u);
+            (void)write_all(api, out, tail + skip, read_total - skip);
+            (void)api->close_file(out);
+        }
+    }
+    free(tail);
+
+    pthread_mutex_unlock(&g_pilot.log_lock);
+}
+
+static PilotStatus log_write_direct_locked(const char *data, size_t length)
+{
+    if (!data || !length || !g_pilot.log_path[0])
+        return PILOT_STATUS_IO;
+
     struct pilot_fsys_api *api = &g_pilot.fsys;
     PilotStatus result = PILOT_STATUS_IO;
     if (api->open_file && api->write_file && api->seek_file &&
@@ -537,14 +615,14 @@ PilotStatus pilot_log_append(const char *line,
             int64_t position = 0;
             status = api->seek_file(handle, 0, PILOT_FSYS_SEEK_END, &position);
             if (status == 0)
-                result = write_all(api, handle, line, length);
+                result = write_all(api, handle, data, length);
             if (api->close_file(handle) != 0 && result == PILOT_STATUS_OK)
                 result = PILOT_STATUS_IO;
         } else {
             /* Fsys_Open failure state belongs to this worker; consume it now. */
             int not_found = pilot_fsys_is_not_found(api, status);
             if (not_found && g_pilot.write_file) {
-                result = g_pilot.write_file(g_pilot.log_path, line, length) == 0
+                result = g_pilot.write_file(g_pilot.log_path, data, length) == 0
                     ? PILOT_STATUS_OK : PILOT_STATUS_IO;
             } else if (not_found) {
                 void *create_handle = 0;
@@ -552,7 +630,7 @@ PilotStatus pilot_log_append(const char *line,
                                                    &create_handle,
                                                    PILOT_FSYS_OPEN_CREATE);
                 if (create_status == 0 && create_handle) {
-                    result = write_all(api, create_handle, line, length);
+                    result = write_all(api, create_handle, data, length);
                     if (api->close_file(create_handle) != 0 &&
                         result == PILOT_STATUS_OK)
                         result = PILOT_STATUS_IO;
@@ -560,9 +638,141 @@ PilotStatus pilot_log_append(const char *line,
             }
         }
     } else if (g_pilot.write_file) {
-        result = g_pilot.write_file(g_pilot.log_path, line, length) == 0
+        result = g_pilot.write_file(g_pilot.log_path, data, length) == 0
             ? PILOT_STATUS_OK : PILOT_STATUS_IO;
     }
-    pthread_mutex_unlock(&g_pilot.log_lock);
     return result;
+}
+
+static void log_mirror_tmpfs(const char *data, size_t length)
+{
+    int fd = open("/tmp_wbshd/pilot/pilot-boot-sd.log",
+                  O_WRONLY | O_CREAT | O_APPEND, 0644);
+    if (fd < 0) return;
+    const char *p = data;
+    size_t rem = length;
+    while (rem) {
+        ssize_t w = write(fd, p, rem);
+        if (w <= 0) break;
+        p += w;
+        rem -= (size_t)w;
+    }
+    close(fd);
+}
+
+static PilotStatus log_flush_locked(void)
+{
+    if (!g_log_buf_used) return PILOT_STATUS_OK;
+    PilotStatus result = log_write_direct_locked(g_log_buf, g_log_buf_used);
+    if (result == PILOT_STATUS_OK)
+        g_log_buf_used = 0;
+    return result;
+}
+
+void pilot_log_set_global_sync(int sync_only)
+{
+    __atomic_store_n(&g_log_global_sync, sync_only ? 1 : 0, __ATOMIC_RELEASE);
+    if (sync_only)
+        pilot_log_set_buffered(0);
+}
+
+int pilot_log_is_global_sync(void)
+{
+    return __atomic_load_n(&g_log_global_sync, __ATOMIC_ACQUIRE);
+}
+
+void pilot_log_set_buffered(int enabled)
+{
+    int eff = (enabled && !pilot_log_is_global_sync()) ? 1 : 0;
+    pthread_mutex_lock(&g_pilot.log_lock);
+    if (!eff && g_log_buf_used)
+        (void)log_flush_locked();
+    g_log_buffered = eff;
+    pthread_mutex_unlock(&g_pilot.log_lock);
+}
+
+PilotStatus pilot_log_flush(void)
+{
+    uint64_t t_log0 = pilot_boot_now_us();
+    pthread_mutex_lock(&g_pilot.log_lock);
+    int had_data = g_log_buf_used > 0;
+    PilotStatus result = log_flush_locked();
+    pthread_mutex_unlock(&g_pilot.log_lock);
+    if (had_data)
+        pilot_boot_add_log_append_us(pilot_boot_now_us() - t_log0);
+    return result;
+}
+
+static void *log_flusher_thread(void *unused)
+{
+    (void)unused;
+    const struct timespec interval = {1, 0}; /* 1s periodic flush */
+    for (;;) {
+        (void)nanosleep(&interval, 0);
+        if (!__atomic_load_n(&g_pilot.optional_features_enabled, __ATOMIC_ACQUIRE))
+            continue;
+        (void)pilot_log_flush();
+        pilot_module_log_flush_all();
+    }
+    return 0;
+}
+
+void pilot_log_start_flusher(void)
+{
+    if (__atomic_exchange_n(&g_log_flusher_started, 1, __ATOMIC_ACQ_REL))
+        return;
+    pthread_t tid;
+    pthread_attr_t attr;
+    if (pthread_attr_init(&attr) != 0) {
+        __atomic_store_n(&g_log_flusher_started, 0, __ATOMIC_RELEASE);
+        return;
+    }
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    if (pthread_create(&tid, &attr, log_flusher_thread, 0) != 0)
+        __atomic_store_n(&g_log_flusher_started, 0, __ATOMIC_RELEASE);
+    pthread_attr_destroy(&attr);
+}
+
+PilotStatus pilot_log_append_ex(const char *line,
+                                size_t length,
+                                int optional_api_call,
+                                int force_sync)
+{
+    if (!line || !length || length > 1024) return PILOT_STATUS_INVALID_ARGUMENT;
+    if (optional_api_call && !g_pilot.optional_features_enabled)
+        return PILOT_STATUS_DISABLED;
+    if (!g_pilot.log_path[0])
+        return PILOT_STATUS_IO;
+
+    uint64_t t_log0 = pilot_boot_now_us();
+    int sync_now = force_sync || pilot_log_is_global_sync();
+    pthread_mutex_lock(&g_pilot.log_lock);
+    PilotStatus result = PILOT_STATUS_OK;
+    if (g_log_buffered && !sync_now) {
+        log_mirror_tmpfs(line, length);
+        if (g_log_buf_used + length > sizeof(g_log_buf)) {
+            result = log_flush_locked();
+        }
+        if (result == PILOT_STATUS_OK &&
+            g_log_buf_used + length <= sizeof(g_log_buf)) {
+            memcpy(g_log_buf + g_log_buf_used, line, length);
+            g_log_buf_used += length;
+        } else if (result == PILOT_STATUS_OK) {
+            result = log_write_direct_locked(line, length);
+        }
+    } else {
+        if (g_log_buf_used)
+            (void)log_flush_locked();
+        result = log_write_direct_locked(line, length);
+    }
+    pthread_mutex_unlock(&g_pilot.log_lock);
+    pilot_boot_add_log_append_us(pilot_boot_now_us() - t_log0);
+    return result;
+}
+
+PilotStatus pilot_log_append(const char *line,
+                             size_t length,
+                             int optional_api_call)
+{
+    return pilot_log_append_ex(line, length, optional_api_call, 0);
 }

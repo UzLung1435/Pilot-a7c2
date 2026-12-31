@@ -23,6 +23,9 @@ pilot_cleanup() {
         rm -f "/tmp_wbshd/pilot/modules/$pilot_probe_module_name"
     fi
     rm -f /tmp_wbshd/pilot/pilot-runtime.log
+    rm -f /tmp_wbshd/pilot/early-mounts.txt
+    rm -f /tmp_wbshd/pilot/boot-timing.log
+    rm -f /tmp_wbshd/pilot/pilot-boot-sd.log
     rm -f /tmp/pilot-module-init.marker
     rmdir /tmp_wbshd/pilot/modules 2>/dev/null || true
     rmdir /tmp_wbshd/pilot 2>/dev/null || true

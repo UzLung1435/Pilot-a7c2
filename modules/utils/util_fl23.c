@@ -24,7 +24,7 @@
 #include "pilot_utils.h"
 #include "pilot_mod_util.h"
 #include "pilot_ui.h"
-#include "cp_target_a6700_fw200.h"
+#include "cp_targets/cp_target_a6700_fw200.h"
 #include "fl23_tables.h"
 
 #include <stdio.h>

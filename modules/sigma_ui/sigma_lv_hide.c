@@ -319,14 +319,39 @@ static void lv_visibility_ui_task(void *user)
         apply_lv_visibility_ui(presenter, want);
 }
 
+int sigma_lv_hide_is_installed(void)
+{
+    return __atomic_load_n(&g_installed, __ATOMIC_ACQUIRE);
+}
+
+void sigma_lv_set_hidden_deferred(int hidden)
+{
+    int h = hidden ? 1 : 0;
+    __atomic_store_n(&g_want_hide, h, __ATOMIC_RELEASE);
+    if (pilot_canvas_set_text_suppressed(h) != PILOT_STATUS_OK &&
+        g_wgt_sys_inst && g_wgt_notify_draw) {
+        void *sys = g_wgt_sys_inst();
+        if (sys)
+            g_wgt_notify_draw(sys);
+    }
+}
+
+void sigma_lv_sync_ui(void)
+{
+    void *presenter = __atomic_load_n(&g_lv_presenter, __ATOMIC_ACQUIRE);
+    int want = __atomic_load_n(&g_want_hide, __ATOMIC_ACQUIRE);
+    if (presenter && want != g_applied_hide)
+        apply_lv_visibility_ui(presenter, want);
+}
+
 void sigma_lv_set_hidden(int hidden)
 {
     int h = hidden ? 1 : 0;
     __atomic_store_n(&g_want_hide, h, __ATOMIC_RELEASE);
-    (void)pilot_canvas_set_text_suppressed(h);
+    PilotStatus sup_st = pilot_canvas_set_text_suppressed(h);
     if (__atomic_load_n(&g_lv_presenter, __ATOMIC_ACQUIRE))
         (void)pilot_canvas_run_on_ui(lv_visibility_ui_task, NULL);
-    if (g_wgt_sys_inst && g_wgt_notify_draw) {
+    else if (sup_st != PILOT_STATUS_OK && g_wgt_sys_inst && g_wgt_notify_draw) {
         void *sys = g_wgt_sys_inst();
         if (sys)
             g_wgt_notify_draw(sys);

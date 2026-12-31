@@ -49,6 +49,7 @@
 #define SIGMA_KEY_C2                 0x01F8u /* live verified */
 #define SIGMA_KEY_FN                 0x7095u /* live verified */
 #define SIGMA_KEY_DELETE             0x70E7u /* in InfraInput table 0x03709238; pending live tap */
+#define SIGMA_KEY_PLAYBACK_C2        0x70E7u /* playback APP_INPUT event */
 #define SIGMA_KEY_C3_TRIGGER         SIGMA_KEY_DELETE /* shooting-mode custom/delete trigger */
 #define SIGMA_KEY_AF_ON              0x0F000004u /* live verified */
 

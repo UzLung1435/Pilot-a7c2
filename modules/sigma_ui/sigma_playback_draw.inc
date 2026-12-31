@@ -17,27 +17,44 @@ static struct {
     PilotUxOverlay ov;
     int ov_ready, selected;
     uint32_t fb[PB_UI_W * PB_UI_H];
+    uint16_t rgba[PB_UI_W * PB_UI_H];
 } panel;
 static SigmaPbView view;
 extern const SigmaUiDrawOps *sigma_ui_draw_ops_v1(void);
 
-/* SDK text coordinates are baselines. Shorten only at UTF-8 boundaries. */
+/* SDK text coordinates are baselines. Binary search UTF-8 boundaries so
+ * long uncached labels do not rasterize every prefix. */
 static void pb_label(const SigmaUiDrawOps *ops, const SigmaUiDrawCtx *ctx,
                      int x, int y, int right, const char *str, int font, uint32_t color)
 {
-    if (!str[0] || right <= x) return;
+    int max_w = right - x;
+    if (!str[0] || max_w <= 0) return;
     char buf[160];
-    if (ops->measure_text(str, font) > right - x) {
-        size_t n = strlen(str);
-        if (n > sizeof(buf) - 4) n = sizeof(buf) - 4;
-        memcpy(buf, str, n);
-        do {
-            while (n && ((unsigned char)str[n] & 0xc0) == 0x80) --n;
-            memcpy(buf + n, "...", 4);
-            if (ops->measure_text(buf, font) <= right - x) break;
-            if (!n) return;
-            --n;
-        } while (1);
+    if (ops->measure_text(str, font) > max_w) {
+        int dots_w = ops->measure_text("...", font);
+        if (dots_w > max_w) return;
+        size_t lo = 0u, hi = strlen(str);
+        if (hi > sizeof(buf) - 4u) hi = sizeof(buf) - 4u;
+        while (lo < hi) {
+            size_t mid = lo + (hi - lo + 1u) / 2u;
+            size_t end = mid;
+            while (end > lo && ((unsigned char)str[end] & 0xc0u) == 0x80u)
+                --end;
+            if (end == lo) {
+                const char *next = str + lo;
+                sigma_utf8_next(&next);
+                end = (size_t)(next - str);
+                if (end <= lo || end > hi) break;
+            }
+            memcpy(buf, str, end);
+            buf[end] = '\0';
+            if (ops->measure_text(buf, font) <= max_w - dots_w)
+                lo = end;
+            else
+                hi = end - 1u;
+        }
+        memcpy(buf, str, lo);
+        memcpy(buf + lo, "...", 4u);
         str = buf;
     }
     ops->draw_text(ctx, x, y, str, font, color);
@@ -98,8 +115,10 @@ static inline int pb_paint(const char *title, int progress_only, int start, int 
     if (progress_only) {
         ops->fill_rect(&ctx, PB_LEFT + 1, PB_BODY + 48, PB_WIDTH - 2, 128, 0xDD000000u);
         pb_draw_progress(ops, &ctx);
+        sigma_argb_to_rgba4444_rect(ctx.fb, panel.rgba, (int)PB_UI_W, (int)PB_UI_H,
+                                    0, PB_BODY + 48, (int)PB_UI_W, 128);
         PilotUxPresentReq req = {
-            .ov = &panel.ov, .argb = ctx.fb, .w = PB_UI_W, .h = PB_UI_H,
+            .ov = &panel.ov, .rgba = panel.rgba, .w = PB_UI_W, .h = PB_UI_H,
             .alpha = 255, .first_row = PB_BODY + 48, .end_row = PB_BODY + 176
         };
         if (req.ov->sym.run_on_ui(pilot_ux_ui_cb, &req) != PILOT_STATUS_OK) return -10;
@@ -168,7 +187,9 @@ static inline int pb_paint(const char *title, int progress_only, int start, int 
         pb_label(ops, &ctx, left, PB_BODY + 51, end, view.detail, small, muted);
         ops->fill_rect(&ctx, PB_ACTION_X, PB_ACTION_Y, PB_ACTION_W, PB_ACTION_H, 0xFF112233u);
         ops->draw_rect(&ctx, PB_ACTION_X, PB_ACTION_Y, PB_ACTION_W, PB_ACTION_H, 1, 0xFF2288CCu);
-        const SigmaAaIcon *caption = sigma_is_zh() ? &pb_retry_zh : &pb_retry_en;
+        SigmaLang lang = sigma_language();
+        const SigmaAaIcon *caption = lang == SIGMA_LANG_DE ? &pb_retry_de
+                                   : lang == SIGMA_LANG_ZH ? &pb_retry_zh : &pb_retry_en;
         sigma_argb_draw_icon_aa(ctx.fb, ctx.fb_w, ctx.fb_h,
             PB_ACTION_X + (PB_ACTION_W - caption->w) / 2,
             PB_ACTION_Y + (PB_ACTION_H - caption->h) / 2, caption, bright);
@@ -182,6 +203,7 @@ static inline int pb_paint(const char *title, int progress_only, int start, int 
     }
     ops->draw_rect(&ctx, PB_LEFT, 0, PB_WIDTH, height, 1, 0xFF113344u);
 
-    return pilot_ux_overlay_present_argb8888(&panel.ov, panel.fb,
+    sigma_argb_to_rgba4444(panel.fb, panel.rgba, (int)PB_UI_W, (int)PB_UI_H);
+    return pilot_ux_overlay_present_rgba4444(&panel.ov, panel.rgba,
                                              PB_UI_W, PB_UI_H, PB_UI_X, PB_UI_Y, 255u);
 }

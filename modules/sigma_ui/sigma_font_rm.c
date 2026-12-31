@@ -61,7 +61,8 @@ const SigmaAaIcon g_sigma_icon_color  = { .w = 0u, .h = 0u, .data = k_empty_icon
 const SigmaAaIcon g_sigma_icon_pilot  = { .w = 0u, .h = 0u, .data = k_empty_icon_data };
 const SigmaAaIcon g_sigma_icon_system = { .w = 0u, .h = 0u, .data = k_empty_icon_data };
 
-#define RM_CACHE_CAP    96u
+#define RM_CACHE_CAP    256u
+#define RM_WCACHE_CAP   128u
 #define RM_MAX_TEXT_LEN 160u
 #define RM_MAX_BOX_W    640u
 #define RM_MAX_BOX_H    48u
@@ -76,6 +77,14 @@ typedef struct {
     uint8_t *alpha; /* w * h bytes (0..255) */
 } RmCacheEntry;
 
+typedef struct {
+    uint32_t hash;
+    uint16_t font_size;
+    uint16_t w;
+    uint64_t lru_seq;
+    char     text[RM_MAX_TEXT_LEN];
+} RmWidthEntry;
+
 static pthread_mutex_t    g_rm_lock = PTHREAD_MUTEX_INITIALIZER;
 static int                g_rm_inited;
 static int                g_rm_ready;
@@ -87,7 +96,29 @@ static TextRmDrawTextFn   g_fn_draw;
 static uint32_t           g_fid_latin;
 static uint32_t           g_fid_cjk;
 static RmCacheEntry       g_cache[RM_CACHE_CAP];
+static RmWidthEntry       g_wcache[RM_WCACHE_CAP];
 static uint64_t           g_lru_clock;
+static __thread int       g_rm_no_dispatch;
+static __thread int       g_rm_missed;
+
+void sigma_rm_begin_no_dispatch(void)
+{
+    g_rm_no_dispatch = 1;
+    g_rm_missed = 0;
+}
+
+int sigma_rm_missed(void)
+{
+    return g_rm_missed;
+}
+
+int sigma_rm_end_no_dispatch(void)
+{
+    int missed = g_rm_missed;
+    g_rm_no_dispatch = 0;
+    g_rm_missed = 0;
+    return missed;
+}
 
 static uint32_t fnv1a_str(const char *s)
 {
@@ -99,10 +130,11 @@ static uint32_t fnv1a_str(const char *s)
     return h;
 }
 
-static int has_non_ascii(const char *s)
+/* German umlauts and sharp S belong to the Latin font, not CJK. */
+static int has_non_latin1(const char *s)
 {
-    for (; *s; ++s) {
-        if ((unsigned char)*s >= 0x80u)
+    while (*s) {
+        if (sigma_utf8_next(&s) > 0xFFu)
             return 1;
     }
     return 0;
@@ -191,7 +223,7 @@ static void rm_render_on_ui_cb(void *user)
     if (!g_rm_ready)
         return;
 
-    uint32_t fid = has_non_ascii(req->key) ? g_fid_cjk : g_fid_latin;
+    uint32_t fid = has_non_latin1(req->key) ? g_fid_cjk : g_fid_latin;
     TextRmAttrs attrs;
     memset(&attrs, 0, sizeof(attrs));
     attrs.font_id        = fid;
@@ -238,52 +270,23 @@ static void rm_render_on_ui_cb(void *user)
     (void)g_fn_del(tobj);
 }
 
-static const RmCacheEntry *rm_lookup_or_render(const char *s, uint16_t font_size,
-                                               int need_pixels, RmCacheEntry *out_copy)
+static RmCacheEntry *rm_find_alpha_locked(const char *key, uint32_t h, uint16_t font_size)
 {
-    if (!s || !s[0] || font_size == 0u)
-        return NULL;
-
-    size_t len = strlen(s);
-    if (len >= RM_MAX_TEXT_LEN)
-        len = RM_MAX_TEXT_LEN - 1u;
-
-    char key[RM_MAX_TEXT_LEN];
-    memcpy(key, s, len);
-    key[len] = '\0';
-    uint32_t h = fnv1a_str(key);
-
-    pthread_mutex_lock(&g_rm_lock);
     for (uint32_t i = 0u; i < RM_CACHE_CAP; ++i) {
-        if (g_cache[i].text[0] != '\0' &&
+        if (g_cache[i].alpha != NULL &&
             g_cache[i].hash == h && g_cache[i].font_size == font_size &&
             strcmp(g_cache[i].text, key) == 0) {
             g_cache[i].lru_seq = ++g_lru_clock;
-            if (!need_pixels || g_cache[i].alpha != NULL) {
-                *out_copy = g_cache[i];
-                pthread_mutex_unlock(&g_rm_lock);
-                return out_copy;
-            }
-            break;
+            return &g_cache[i];
         }
     }
-    pthread_mutex_unlock(&g_rm_lock);
+    return NULL;
+}
 
-    RmRenderReq req = {
-        .key         = key,
-        .font_size   = font_size,
-        .need_pixels = need_pixels,
-        .ok          = 0,
-        .w           = 0u,
-        .h           = 0u,
-        .alpha       = NULL,
-    };
-    if (pilot_canvas_run_on_ui(rm_render_on_ui_cb, &req) != PILOT_STATUS_OK || !req.ok) {
-        free(req.alpha);
-        return NULL;
-    }
-
-    pthread_mutex_lock(&g_rm_lock);
+static RmCacheEntry *rm_store_alpha_locked(const char *key, size_t len, uint32_t h,
+                                           uint16_t font_size, uint16_t w, uint16_t h_px,
+                                           uint8_t *alpha)
+{
     int match_slot = -1;
     int free_slot  = -1;
     int lru_slot   = 0;
@@ -308,10 +311,9 @@ static const RmCacheEntry *rm_lookup_or_render(const char *s, uint16_t font_size
     int slot = (match_slot >= 0) ? match_slot : ((free_slot >= 0) ? free_slot : lru_slot);
     RmCacheEntry *ent = &g_cache[slot];
     if (ent->alpha) {
-        if (match_slot >= 0 && !req.alpha) {
-            *out_copy = *ent;
-            pthread_mutex_unlock(&g_rm_lock);
-            return out_copy;
+        if (match_slot >= 0 && !alpha) {
+            ent->lru_seq = ++g_lru_clock;
+            return ent;
         }
         free(ent->alpha);
         ent->alpha = NULL;
@@ -319,24 +321,152 @@ static const RmCacheEntry *rm_lookup_or_render(const char *s, uint16_t font_size
 
     ent->hash      = h;
     ent->font_size = font_size;
-    ent->w         = req.w;
-    ent->h         = req.h;
+    ent->w         = w;
+    ent->h         = h_px;
     ent->lru_seq   = ++g_lru_clock;
     memcpy(ent->text, key, len + 1u);
-    ent->alpha     = req.alpha;
+    ent->alpha     = alpha;
+    return ent;
+}
 
-    *out_copy = *ent;
+static RmCacheEntry *rm_acquire_alpha_locked(const char *s, uint16_t font_size)
+{
+    if (!s || !s[0] || font_size == 0u)
+        return NULL;
+
+    size_t len = strlen(s);
+    if (len >= RM_MAX_TEXT_LEN)
+        len = RM_MAX_TEXT_LEN - 1u;
+
+    char key[RM_MAX_TEXT_LEN];
+    memcpy(key, s, len);
+    key[len] = '\0';
+    uint32_t h = fnv1a_str(key);
+
+    pthread_mutex_lock(&g_rm_lock);
+    RmCacheEntry *hit = rm_find_alpha_locked(key, h, font_size);
+    if (hit)
+        return hit;
     pthread_mutex_unlock(&g_rm_lock);
-    return out_copy;
+
+    if (g_rm_no_dispatch) {
+        g_rm_missed = 1;
+        return NULL;
+    }
+
+    RmRenderReq req = {
+        .key         = key,
+        .font_size   = font_size,
+        .need_pixels = 1,
+        .ok          = 0,
+        .w           = 0u,
+        .h           = 0u,
+        .alpha       = NULL,
+    };
+    if (pilot_canvas_run_on_ui(rm_render_on_ui_cb, &req) != PILOT_STATUS_OK || !req.ok || !req.alpha) {
+        free(req.alpha);
+        return NULL;
+    }
+
+    pthread_mutex_lock(&g_rm_lock);
+    RmCacheEntry *ent = rm_store_alpha_locked(key, len, h, font_size, req.w, req.h, req.alpha);
+    if (ent->alpha != req.alpha)
+        free(req.alpha);
+    return ent;
 }
 
 int sigma_rm_text_width(const char *s, const SigmaAaFont *font)
 {
     if (!s || !s[0] || !font)
         return 0;
-    RmCacheEntry copy;
-    const RmCacheEntry *ent = rm_lookup_or_render(s, font->size, 1, &copy);
-    return ent ? (int)ent->w : 0;
+    RmCacheEntry *ent = rm_acquire_alpha_locked(s, font->size);
+    if (!ent)
+        return 0;
+    int w = (int)ent->w;
+    pthread_mutex_unlock(&g_rm_lock);
+    return w;
+}
+
+int sigma_rm_text_width_only(const char *s, const SigmaAaFont *font)
+{
+    if (!s || !s[0] || !font || font->size == 0u)
+        return 0;
+
+    size_t len = strlen(s);
+    if (len >= RM_MAX_TEXT_LEN)
+        len = RM_MAX_TEXT_LEN - 1u;
+
+    char key[RM_MAX_TEXT_LEN];
+    memcpy(key, s, len);
+    key[len] = '\0';
+    uint32_t h = fnv1a_str(key);
+
+    pthread_mutex_lock(&g_rm_lock);
+    RmCacheEntry *ahit = rm_find_alpha_locked(key, h, font->size);
+    if (ahit) {
+        int w = (int)ahit->w;
+        pthread_mutex_unlock(&g_rm_lock);
+        return w;
+    }
+    for (uint32_t i = 0u; i < RM_WCACHE_CAP; ++i) {
+        if (g_wcache[i].text[0] != '\0' &&
+            g_wcache[i].hash == h && g_wcache[i].font_size == font->size &&
+            strcmp(g_wcache[i].text, key) == 0) {
+            g_wcache[i].lru_seq = ++g_lru_clock;
+            int w = (int)g_wcache[i].w;
+            pthread_mutex_unlock(&g_rm_lock);
+            return w;
+        }
+    }
+    pthread_mutex_unlock(&g_rm_lock);
+
+    if (g_rm_no_dispatch) {
+        g_rm_missed = 1;
+        return 0;
+    }
+
+    RmRenderReq req = {
+        .key         = key,
+        .font_size   = font->size,
+        .need_pixels = 0,
+        .ok          = 0,
+        .w           = 0u,
+        .h           = 0u,
+        .alpha       = NULL,
+    };
+    if (pilot_canvas_run_on_ui(rm_render_on_ui_cb, &req) != PILOT_STATUS_OK || !req.ok)
+        return 0;
+
+    pthread_mutex_lock(&g_rm_lock);
+    int match_slot = -1;
+    int free_slot  = -1;
+    int lru_slot   = 0;
+    uint64_t lru_min = UINT64_MAX;
+    for (uint32_t i = 0u; i < RM_WCACHE_CAP; ++i) {
+        if (g_wcache[i].text[0] == '\0') {
+            if (free_slot < 0)
+                free_slot = (int)i;
+            continue;
+        }
+        if (g_wcache[i].hash == h && g_wcache[i].font_size == font->size &&
+            strcmp(g_wcache[i].text, key) == 0) {
+            match_slot = (int)i;
+            break;
+        }
+        if (g_wcache[i].lru_seq < lru_min) {
+            lru_min  = g_wcache[i].lru_seq;
+            lru_slot = (int)i;
+        }
+    }
+    int slot = (match_slot >= 0) ? match_slot : ((free_slot >= 0) ? free_slot : lru_slot);
+    RmWidthEntry *we = &g_wcache[slot];
+    we->hash      = h;
+    we->font_size = font->size;
+    we->w         = req.w;
+    we->lru_seq   = ++g_lru_clock;
+    memcpy(we->text, key, len + 1u);
+    pthread_mutex_unlock(&g_rm_lock);
+    return (int)req.w;
 }
 
 void sigma_rm_draw_text_clip(uint32_t *fb, int fb_w, int fb_h,
@@ -347,39 +477,54 @@ void sigma_rm_draw_text_clip(uint32_t *fb, int fb_w, int fb_h,
     if (!fb || !s || !s[0] || !font)
         return;
 
-    RmCacheEntry copy;
-    if (!rm_lookup_or_render(s, font->size, 1, &copy) || !copy.alpha)
+    RmCacheEntry *ent = rm_acquire_alpha_locked(s, font->size);
+    if (!ent)
         return;
 
-    pthread_mutex_lock(&g_rm_lock);
-    const uint8_t *alpha = NULL;
-    int bw = 0, bh = 0;
-    for (uint32_t i = 0u; i < RM_CACHE_CAP; ++i) {
-        if (g_cache[i].alpha == copy.alpha && g_cache[i].hash == copy.hash &&
-            g_cache[i].font_size == copy.font_size &&
-            strcmp(g_cache[i].text, copy.text) == 0) {
-            alpha = g_cache[i].alpha;
-            bw = (int)g_cache[i].w;
-            bh = (int)g_cache[i].h;
-            break;
-        }
-    }
+    const uint8_t *alpha = ent->alpha;
+    int bw = (int)ent->w;
+    int bh = (int)ent->h;
+    int gy0 = baseline_y - (int)font->ascent;
+    int y0 = clip_y0 > 0 ? clip_y0 : 0;
+    int y1 = clip_y1 < fb_h ? clip_y1 : fb_h;
+    int r0 = y0 > gy0 ? y0 - gy0 : 0;
+    int r1 = y1 - gy0 < bh ? y1 - gy0 : bh;
+    int c0 = x < 0 ? -x : 0;
+    int c1 = x + bw > fb_w ? fb_w - x : bw;
 
-    if (alpha) {
-        int gy0 = baseline_y - (int)font->ascent;
-        for (int row = 0; row < bh; ++row) {
-            int py = gy0 + row;
-            if (py < clip_y0 || py >= clip_y1 || py < 0 || py >= fb_h)
-                continue;
+    if (alpha && r0 < r1 && c0 < c1) {
+        uint32_t sr = (rgb >> 16) & 0xFFu;
+        uint32_t sg = (rgb >> 8)  & 0xFFu;
+        uint32_t sb = rgb & 0xFFu;
+        uint32_t opaque_px = 0xFF000000u | (sr << 16) | (sg << 8) | sb;
+        for (int row = r0; row < r1; ++row) {
+            uint32_t *drow = fb + (size_t)(gy0 + row) * (size_t)fb_w + (size_t)x;
             const uint8_t *arow = alpha + (size_t)row * (size_t)bw;
-            for (int col = 0; col < bw; ++col) {
-                uint8_t a = arow[col];
-                if (a == 0u)
+            for (int col = c0; col < c1; ++col) {
+                uint8_t a8 = arow[col];
+                if (a8 == 0u)
                     continue;
-                int px = x + col;
-                if (px < 0 || px >= fb_w)
+                if (a8 == 255u) {
+                    drow[col] = opaque_px;
                     continue;
-                sigma_argb_blend_px(fb, fb_w, fb_h, px, py, rgb, a);
+                }
+                uint32_t dst = drow[col];
+                uint32_t da = dst >> 24;
+                if (da == 0u) {
+                    drow[col] = ((uint32_t)a8 << 24) | (sr << 16) | (sg << 8) | sb;
+                } else if (da == 255u) {
+                    uint32_t a = a8;
+                    uint32_t inv = 255u - a;
+                    uint32_t tr = sr * a + ((dst >> 16) & 0xFFu) * inv + 128u;
+                    uint32_t tg = sg * a + ((dst >> 8)  & 0xFFu) * inv + 128u;
+                    uint32_t tb = sb * a + (dst         & 0xFFu) * inv + 128u;
+                    drow[col] = 0xFF000000u |
+                                (((tr + (tr >> 8)) >> 8) << 16) |
+                                (((tg + (tg >> 8)) >> 8) << 8) |
+                                ((tb + (tb >> 8)) >> 8);
+                } else {
+                    sigma_argb_blend_px(fb, fb_w, fb_h, x + col, gy0 + row, rgb, a8);
+                }
             }
         }
     }

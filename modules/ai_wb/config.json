@@ -2,7 +2,9 @@
   "title": "AI WB (Experimental)",
   "title_en": "AI WB (Experimental)",
   "title_zh": "AI 白平衡 (实验版)",
+  "title_de": "KI-Weißabgleich (experimentell)",
   "description": "Experimental Pilot integration skeleton for Adam NPU illuminant estimation and live AWB blending.",
   "description_en": "Experimental Pilot integration skeleton for Adam NPU illuminant estimation and live AWB blending.",
-  "description_zh": "实验性 AI 白平衡模块 Pilot 集成骨架，通过 Adam NPU 估计光源并实时融合白平衡。"
+  "description_zh": "实验性 AI 白平衡模块 Pilot 集成骨架，通过 Adam NPU 估计光源并实时融合白平衡。",
+  "description_de": "Experimentelle Pilot-Integration zur Lichtquellenschätzung mit der Adam-NPU und zur Echtzeit-Mischung des automatischen Weißabgleichs."
 }

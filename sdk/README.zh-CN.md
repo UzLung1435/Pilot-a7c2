@@ -2,7 +2,7 @@
 
 [English](README.md) · 中文
 
-纯头文件实现、零 `PilotApi` ABI 变动的通用组件，用于独立构建 Pilot `.so` 功能模块。
+纯头文件实现、零 `PilotApi` ABI 变动的通用组件，用于独立构建 Pilot `.so` 功能模块（采用 **GPL-3.0-only** 并附 [LICENSE](../LICENSE) 中的**模块 ABI 例外**；署名与复用要求见 [AGENTS.md](../AGENTS.md) 与 [NOTICE.md](../NOTICE.md)）。
 
 ## 头文件总览
 
@@ -11,12 +11,18 @@
 | `pilot_sdk.h` | 配置管理（`PilotConfigSchema`）与可选 CP 内存服务绑定（`pilot_sdk_bind` / `pilot_sdk_bind_cp`） |
 | `pilot_config.h` / `pilot_compat.h` | 纯文本 `key=value` 配置解析与 `PilotApi` `struct_size` 兼容性宏 |
 | `pilot_mod_util.h` | 机型无关 AArch64 AP 辅助（`pm_rd_u16`/`32`、I/D-cache、页补丁）与 `PILOT_MODULE_META(id, ver, caps)` |
-| `pilot_ap_hook.h` | 进程级近距 RX 跳板池（`PILOT_AP_HOOK_HUB_V1`）与 AArch64 `B`/`BL`/`ADRP` 编解码 |
+| `pilot_ap_hook.h` | 进程级近距 RX 跳板池（`PILOT_AP_HOOK_HUB_V1`）、GOT 链式挂钩与 AArch64 `B`/`BL`/`ADRP` 编解码 |
+| `pilot_appfw_state.h` | 基于目标偏移的 `appFw.so` 拍摄 / AF / 录影 / 回放状态读取 |
 | `pilot_cpmem_alloc.h` | 跨 DSO CP 代码/状态洞分配器（`cp_alloc.lock`）与 L2 `RO/X` 堆区（`sdk->cpmem`） |
 | `pilot_pm_hook.h` | 共享 WBI 休眠/唤醒生命周期总线（`PILOT_PM_HUB_V1`）与声明式 CP 补丁自动重注入 |
 | `pilot_general_hook.h` | 共享 CP 拍照三点 Hook 总线（`MainEnc` / `SCN` / `THM`）、ICDT DMA、DMM `0x649` 与 Global Domain |
 | `pilot_media_db.h` | 带目标指纹校验的 `sidb` / `mpr::Delete` 媒体库注册辅助 |
+| `pilot_sigma_ui.h` / `pilot_sigma_playback.h` | SigmaUI V1/V2 全屏页面扩展协议、抗锯齿绘图接口与回放工具注册 |
+| `pilot_ux_layer.h` | 机型无关 UX Layer / Canvas 叠层注册辅助 |
+| `pilot_adam_hub.h` / `pilot_adam_runtime.h` | 目标注入式 Adam NPU 共享 Hook 总线与运行时辅助 |
+| `hardware/*` | 目标注入式硬件接口（`pilot_hardware.h`、Wi-Fi、Wi-Fi Direct、Bluetooth/GATT） |
 | `pilot_target_select.h` | 由 `sdk/targets/*.json` 生成的编译期机型/固件选择器（`-DPILOT_TARGET_<ID>=1`） |
+| `targets/` 与 `cp_targets/` | 各机型 JSON 定义、生成的 `pilot_target_*.h` / `cp_target_*.h` 及代码生成脚本 |
 
 ## 1. 配置服务（`pilot_sdk.h`）
 
@@ -86,7 +92,7 @@ cc -std=c11 -Wall -Wextra -Werror -I sdk -I patch sdk/tests/test_pm_hook.c -o /t
 ### 添加新机型 / 固件 Target
 
 1. 参考 `a6700_fw200.json` 新增 `sdk/targets/<model>_<fw>.json`（如需 CP 内存洞与 UIPC 常量，同步新增 `sdk/cp_targets/<model>_<fw>.json`）。
-2. 运行 `python3 sdk/targets/gen_target.py` 重新生成 `sdk/pilot_target_<id>.h` 与 `sdk/pilot_target_select.h`，运行 `python3 sdk/cp_targets/gen_cp_target.py sdk/cp_targets/<id>.json sdk/cp_target_<id>.h` 生成 CP 头文件。
+2. 运行 `python3 sdk/targets/gen_target.py` 重新生成 `sdk/targets/pilot_target_<id>.h` 与 `sdk/pilot_target_select.h`，运行 `python3 sdk/cp_targets/gen_cp_target.py sdk/cp_targets/<id>.json sdk/cp_targets/cp_target_<id>.h` 生成 CP 头文件。
 3. `ap_appfw.pm` 为可选项：未配置 `"pm"` 或使用其他 `-DPILOT_MODEL_*` 编译时仍可零警告通过，并在运行时通过 `pilot_pm_target_matches_model()` 安全跳过。
 
 ## 5. 通用 CP 拍照拦截总线（`pilot_general_hook.h`）

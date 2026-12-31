@@ -14,12 +14,16 @@
 #include "pilot_compat.h"
 #include "pilot_ui.h"
 #include "cp_still_image.h"
+#include "cp_mlut_look.h"
+#include "localization.h"
 
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+
+PILOT_MODULE_META("pplut_still", "0.1.0-test.2", "still=1,lv=1,input_gamut=1")
 
 #define MODULE_SO_NAME "pilot_pplut_still.so"
 
@@ -218,21 +222,6 @@ static uint32_t g_ap_pp = 0xFFFFFFFFu;
 static int g_started = 0;
 static PilotUiOption g_options[6];
 
-static const char *const kTzModeChoices[6] = {
-    "0:Crop+双口",
-    "1:Crop+仅P0",
-    "2:Crop+仅P1",
-    "3:原宽+仅P0",
-    "4:原宽+仅P1",
-    "5:仅加载Bypass",
-};
-
-static const char *const kLvModeChoices[3] = {
-    "0:关闭(直通)",
-    "1:开启(单帧)",
-    "2:开启(流)",
-};
-
 static int patch_byte(const PilotApi *api, uint64_t addr, uint8_t from, uint8_t to)
 {
     uint8_t cur = 0;
@@ -394,13 +383,14 @@ static void log_diag(const PilotApi *api, const char *tag, const struct diag_sna
 
     if (s->cp_ok) {
         snprintf(line, sizeof(line),
-                 "PPLUT_DIAG_CP tag=%s cc=%04x/%08x mon=%u,%u,%u,%u ulut=%x/%x(%x),%x/%x(%x) useq=%u pool=%04x dfs=%u/%u,%u bp=%u,%u,%u,%u,%u ml=%u,%u,%u wcb=%u vc=%x,%x,%x,%x mo=%x",
+                 "PPLUT_DIAG_CP tag=%s cc=%04x/%08x mon=%u,%u,%u,%u ulut=%x/%x(%x),%x/%x(%x) useq=%u pool=%04x dfs=%u/%u,%u bp=%u,%u,%u,%u,%u ml=%u,%u,%u last_tz_lv=%u,%u wcb=%u vc=%x,%x,%x,%x mo=%x",
                  tag, (unsigned)s->cc_w0, s->cc_br,
                  (unsigned)s->mon[0], (unsigned)s->mon[1], (unsigned)s->mon[2], (unsigned)s->mon[3],
                  s->ulut[0], s->ulut[1], s->ulut[4], s->ulut[2], s->ulut[3], s->ulut[5],
                  s->ulut_seq, (unsigned)s->pool_w0, s->dfs, s->e604, s->e608,
                  s->bp[0], s->bp[1], s->bp[2], s->bp[3], s->bp[4],
-                 s->ml[0], s->ml[1], s->ml[5], (unsigned)s->wcb,
+                 s->ml[0], s->ml[1], s->ml[5], s->tz[CP_TZ_LAST_LOOK], s->lv[CP_LV_LAST_LOOK],
+                 (unsigned)s->wcb,
                  s->vc[0], s->vc[1], s->vc[2], s->vc[3], s->mlut_owner);
         pm_emit_log(api, line);
 
@@ -1026,6 +1016,7 @@ static int diag_changed(const struct diag_snap *a, const struct diag_snap *b)
             memcmp(a->vc, b->vc, sizeof(a->vc)) != 0 ||
             memcmp(a->tz, b->tz, sizeof(a->tz)) != 0 ||
             a->lv[0] != b->lv[0] || a->lv[1] != b->lv[1] ||
+            a->lv[CP_LV_LAST_LOOK] != b->lv[CP_LV_LAST_LOOK] ||
             a->lv[2] != b->lv[2] || a->lv[14] != b->lv[14] ||
             ((a->lv[3] == 0u) != (b->lv[3] == 0u)) ||
             ((a->lv[5] == 0u) != (b->lv[5] == 0u)) ||
@@ -1294,8 +1285,8 @@ static void on_cc_exp_changed(PilotUiOption *opt, void *user)
         opt->value = 0;
     pthread_mutex_unlock(&g_lock);
 
-    (void)pilot_ui_show_text((r == 0) ? (en ? "CP S-Log3: ON" : "CP S-Log3: OFF")
-                                      : "CP S-Log3: FAIL", 2500u);
+    (void)pilot_ui_show_text(pplut_toggle_toast(pilot_ui_get_language_code(), 0, en, r),
+                             2500u);
 }
 
 static void on_tz_exp_changed(PilotUiOption *opt, void *user)
@@ -1321,8 +1312,8 @@ static void on_tz_exp_changed(PilotUiOption *opt, void *user)
         opt->value = 0;
     pthread_mutex_unlock(&g_lock);
 
-    (void)pilot_ui_show_text((r == 0) ? (en ? "Still 3D LUT: ON" : "Still 3D LUT: OFF")
-                                      : "Still 3D LUT: FAIL", 2500u);
+    (void)pilot_ui_show_text(pplut_toggle_toast(pilot_ui_get_language_code(), 1, en, r),
+                             2500u);
 }
 
 static void on_tz_mode_changed(PilotUiOption *opt, void *user)
@@ -1338,7 +1329,7 @@ static void on_tz_mode_changed(PilotUiOption *opt, void *user)
         ? apply_cp_tz_mode(g_api, g_tz_mode, 1) : 0;
     pthread_mutex_unlock(&g_lock);
 
-    snprintf(toast, sizeof(toast), "Mode %s%s", kTzModeChoices[md], (r == 0) ? "" : " FAIL");
+    (void)pplut_mode_toast(toast, sizeof(toast), pilot_ui_get_language_code(), 0, md, r);
     (void)pilot_ui_show_text(toast, 2500u);
 }
 
@@ -1367,7 +1358,7 @@ static void on_lv_mode_changed(PilotUiOption *opt, void *user)
     }
     pthread_mutex_unlock(&g_lock);
 
-    snprintf(toast, sizeof(toast), "LV %s%s", kLvModeChoices[md], (r == 0) ? "" : " FAIL");
+    (void)pplut_mode_toast(toast, sizeof(toast), pilot_ui_get_language_code(), 1, md, r);
     (void)pilot_ui_show_text(toast, 2500u);
 }
 
@@ -1419,7 +1410,7 @@ static PilotUiOption g_options[6] = {
         .label        = "LUT调试模式",
         .kind         = PILOT_UI_OPT_ENUM,
         .value        = 0,
-        .choices      = kTzModeChoices,
+        .choices      = kTzModeChoicesZh,
         .choice_count = 6u,
         .on_change    = on_tz_mode_changed,
     },
@@ -1427,7 +1418,7 @@ static PilotUiOption g_options[6] = {
         .label        = "取景3D LUT",
         .kind         = PILOT_UI_OPT_ENUM,
         .value        = 1,
-        .choices      = kLvModeChoices,
+        .choices      = kLvModeChoicesZh,
         .choice_count = 3u,
         .on_change    = on_lv_mode_changed,
     },
@@ -1438,6 +1429,18 @@ static PilotUiOption g_options[6] = {
         .on_change   = on_diag_snapshot,
     },
 };
+
+static PilotStatus register_pplut_menu(void)
+{
+    const PilotUiMenuSpec spec = {
+        .struct_size = sizeof(PilotUiMenuSpec),
+        .options = g_options,
+        .option_count = sizeof(g_options) / sizeof(g_options[0]),
+        .langs = kUiLangs,
+        .lang_count = sizeof(kUiLangs) / sizeof(kUiLangs[0]),
+    };
+    return pilot_ui_register_menu(MODULE_SO_NAME, &spec);
+}
 
 __attribute__((visibility("default")))
 PilotStatus pilot_module_init(const PilotApi *api)
@@ -1482,8 +1485,7 @@ PilotStatus pilot_module_init(const PilotApi *api)
     (void)apply_disp_exp(api, 1);
     apply_sysmode_hook(api, 1);
 
-    (void)pilot_ui_register_options(MODULE_SO_NAME, g_options,
-                                    sizeof(g_options) / sizeof(g_options[0]));
+    (void)register_pplut_menu();
 
     if (g_appfw_base) {
         pthread_attr_init(&attr);

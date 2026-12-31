@@ -266,11 +266,11 @@ static void *pilot_lv_monitor_thread(void *arg)
                 }
             } else if (has_6k) {
                 snprintf(msg, sizeof(msg),
-                         "Pilot Ready [6K] (%u/%zu)",
+                         g_menu_lang == PILOT_LANG_DE ? "Pilot bereit [6K] (%u/%zu)" : "Pilot Ready [6K] (%u/%zu)",
                          loaded, total);
             } else {
                 snprintf(msg, sizeof(msg),
-                         "Pilot Ready (%u/%zu)",
+                         g_menu_lang == PILOT_LANG_DE ? "Pilot bereit (%u/%zu)" : "Pilot Ready (%u/%zu)",
                          loaded, total);
             }
             lv_set_banner_internal(msg, g_lv_cfg_toast_ms);
@@ -286,7 +286,7 @@ static void *pilot_lv_monitor_thread(void *arg)
                          loaded, total);
             } else {
                 snprintf(msg, sizeof(msg),
-                         "Pilot Loading (%u/%zu)...",
+                         g_menu_lang == PILOT_LANG_DE ? "Pilot laedt (%u/%zu)..." : "Pilot Loading (%u/%zu)...",
                          loaded, total);
             }
             lv_set_banner_internal(msg, 12000u);
@@ -304,7 +304,7 @@ static void *pilot_lv_monitor_thread(void *arg)
                      last_loaded ? last_loaded : 1u, total);
         } else {
             snprintf(msg, sizeof(msg),
-                     "Pilot Loaded (%u/%zu)",
+                     g_menu_lang == PILOT_LANG_DE ? "Pilot geladen (%u/%zu)" : "Pilot Loaded (%u/%zu)",
                      last_loaded ? last_loaded : 1u, total);
         }
         lv_set_banner_internal(msg, g_lv_cfg_toast_ms);
@@ -392,7 +392,7 @@ static void install_pilot_lv_ui(void)
     if (g_lv_cfg_show_progress) {
         char init_msg[128];
         snprintf(init_msg, sizeof(init_msg),
-                 "Pilot Loading (1/%zu)...", g_lv_expected_count);
+                 g_menu_lang == PILOT_LANG_DE ? "Pilot laedt (1/%zu)..." : "Pilot Loading (1/%zu)...", g_lv_expected_count);
         lv_set_banner_internal(init_msg, 12000u);
     }
 

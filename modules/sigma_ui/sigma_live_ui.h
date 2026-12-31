@@ -62,6 +62,7 @@ static inline int sigma_live_ui_register(const SigmaLiveUiPage *page)
 #include "pilot_sigma_ui.h"
 int sigma_ui_register_page_v2(const SigmaUiPageV2 *page);
 void sigma_live_sd_bench_init(const PilotApi *api);
+void sigma_live_modules_init(const PilotApi *api);
 
 #ifdef __cplusplus
 }

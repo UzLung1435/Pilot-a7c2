@@ -40,6 +40,7 @@ SRCS=(
     sigma_font_rm.c
     sigma_menu.c
     sigma_live_sd_bench.c
+    sigma_live_modules.c
     sigma_lv_hide.c
     sigma_ui_overlay.c
 )

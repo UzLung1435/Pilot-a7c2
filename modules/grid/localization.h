@@ -19,13 +19,13 @@ typedef struct GridStrings {
 
 /* The banner buffer is 160 bytes, so every string here stays well under that.
  *
- * The toast_* strings are ASCII on purpose, in BOTH languages. They go through
+ * The toast_* strings are ASCII on purpose, in all languages. They go through
  * the MenuUI banner, which renders with Sony's native recording-time font
  * (RID 0x0207A018). That font carries digits and Latin only, so any CJK
  * character there renders as a tofu box. SigmaUI draws its own pre-rasterised
  * YaHei glyphs instead, which is why desc_* and the menu labels can safely stay
  * translated: those are shown in the SigmaUI overlay, not in the banner. */
-static const GridStrings k_grid_strings[2] = {
+static const GridStrings k_grid_strings[PILOT_UI_LANG_COUNT] = {
     [PILOT_UI_LANG_EN] = {
         .opt_mode          = "Composition Guide",
         .opt_alpha         = "Guide Opacity",
@@ -33,6 +33,14 @@ static const GridStrings k_grid_strings[2] = {
         .desc_off          = "Off",
         .desc_on           = "Guide on",
         .desc_unavailable  = "Needs pilot_canvas.so 0.5.0+",
+    },
+    [PILOT_UI_LANG_DE] = {
+        .opt_mode          = "Gitternetz",
+        .opt_alpha         = "Deckkraft",
+        .toast_unavailable = "Gitter: pilot_canvas fehlt",
+        .desc_off          = "Aus",
+        .desc_on           = "Gitternetz ein",
+        .desc_unavailable  = "Erfordert pilot_canvas.so ab 0.5.0",
     },
     [PILOT_UI_LANG_ZH] = {
         .opt_mode          = "构图网格",
@@ -48,7 +56,7 @@ static const GridStrings k_grid_strings[2] = {
 static inline const GridStrings *grid_ui_str(void)
 {
     int lang = pilot_ui_get_language();
-    return &k_grid_strings[(lang == PILOT_UI_LANG_ZH) ? PILOT_UI_LANG_ZH : PILOT_UI_LANG_EN];
+    return &k_grid_strings[(unsigned)lang < PILOT_UI_LANG_COUNT ? lang : PILOT_UI_LANG_EN];
 }
 
 /* Choice labels for the mode picker. These are shown in the SigmaUI overlay,
@@ -56,6 +64,11 @@ static inline const GridStrings *grid_ui_str(void)
 static const char *const k_grid_mode_choices_en[GRID_MODE_COUNT] = {
     "Off", "Thirds", "Golden", "Diagonal", "1:1 Square",
     "2.39:1 Cinema", "2.35:1 Cinema", "Center Cross",
+};
+
+static const char *const k_grid_mode_choices_de[GRID_MODE_COUNT] = {
+    "Aus", "Drittelregel", "Goldener Schnitt", "Drittel + Diagonalen",
+    "1:1 Quadrat", "2,39:1 Kino", "2,35:1 Kino", "Mittelkreuz",
 };
 
 static const char *const k_grid_mode_choices_zh[GRID_MODE_COUNT] = {
@@ -85,8 +98,14 @@ static const PilotUiOptionText k_grid_texts_zh[2] = {
       .choices = k_grid_alpha_choices_zh },
 };
 
+static const PilotUiOptionText k_grid_texts_de[2] = {
+    { .label = "Gitternetz", .choices = k_grid_mode_choices_de },
+    { .label = "Deckkraft", .choices = k_grid_alpha_choices_en },
+};
+
 static const PilotUiLangTexts k_grid_langs[] = {
     { .language = "en", .items = k_grid_texts_en, .item_count = 2u },
+    { .language = "de", .items = k_grid_texts_de, .item_count = 2u },
     { .language = "zh", .items = k_grid_texts_zh, .item_count = 2u },
 };
 

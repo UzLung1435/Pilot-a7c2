@@ -1,6 +1,7 @@
 # Pilot SigmaUI (`pilot_sigma_ui.so`)
 
 面向 Sony ILCE-6700（FW 2.00）与 ILCE-7CM2（FW 2.01）的自绘快捷菜单与 Live UI 大菜单模块。
+[Deutsche Dokumentation](README.de.md) — German localization for SigmaUI-owned menus, settings, SD benchmark and playback controls.
 
 ## 回放工具（A6700 FW 2.00）
 

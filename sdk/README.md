@@ -2,7 +2,7 @@
 
 English · [中文](README.zh-CN.md)
 
-Header-only, zero-`PilotApi`-ABI-change utilities for building independent Pilot `.so` modules.
+Header-only, zero-`PilotApi`-ABI-change utilities for building independent Pilot `.so` modules (licensed under **GPL-3.0-only** with the **Module ABI Exception** in [LICENSE](../LICENSE); see [AGENTS.md](../AGENTS.md) and [NOTICE.md](../NOTICE.md) for attribution requirements).
 
 ## Header Overview
 
@@ -11,12 +11,18 @@ Header-only, zero-`PilotApi`-ABI-change utilities for building independent Pilot
 | `pilot_sdk.h` | Main config (`PilotConfigSchema`) + optional CP memory service binding (`pilot_sdk_bind` / `pilot_sdk_bind_cp`) |
 | `pilot_config.h` / `pilot_compat.h` | Plain-text `key=value` config reader & `PilotApi` struct-size compatibility macros |
 | `pilot_mod_util.h` | Camera-agnostic AArch64 AP helpers (`pm_rd_u16`/`32`, I/D-cache, page patching) & `PILOT_MODULE_META(id, ver, caps)` |
-| `pilot_ap_hook.h` | Process-wide near-RX trampoline pool (`PILOT_AP_HOOK_HUB_V1`) & AArch64 `B`/`BL`/`ADRP` helpers |
+| `pilot_ap_hook.h` | Process-wide near-RX trampoline pool (`PILOT_AP_HOOK_HUB_V1`), GOT chaining, & AArch64 `B`/`BL`/`ADRP` helpers |
+| `pilot_appfw_state.h` | Target-selected `appFw.so` shooting / AF / movie-rec / playback state reader |
 | `pilot_cpmem_alloc.h` | Cross-DSO CP code/state cave allocator (`cp_alloc.lock`) & L2 `RO/X` arena (`sdk->cpmem`) |
 | `pilot_pm_hook.h` | Shared WBI suspend/resume lifecycle hub (`PILOT_PM_HUB_V1`) & declarative CP patch auto-reinjection |
 | `pilot_general_hook.h` | Shared CP still-capture triple-site hook hub (`MainEnc` / `SCN` / `THM`), ICDT DMA, DMM `0x649`, Global Domain |
 | `pilot_media_db.h` | Target-guarded `sidb` / `mpr::Delete` media DB registration helper |
+| `pilot_sigma_ui.h` / `pilot_sigma_playback.h` | SigmaUI V1/V2 Live page extension contract, AA drawing ops, and playback tool registration |
+| `pilot_ux_layer.h` | Camera-agnostic UX Layer / Canvas overlay registration helpers |
+| `pilot_adam_hub.h` / `pilot_adam_runtime.h` | Target-injected Adam NPU shared hook hub & runtime helpers |
+| `hardware/*` | Target-injected hardware helpers (`pilot_hardware.h`, Wi-Fi, Wi-Fi Direct, Bluetooth/GATT) |
 | `pilot_target_select.h` | Compile-time camera/firmware target selector generated from `sdk/targets/*.json` |
+| `targets/` & `cp_targets/` | Camera-specific JSON definitions, generated `pilot_target_*.h` / `cp_target_*.h`, and codegen scripts |
 
 # Pilot SDK configuration
 
@@ -62,7 +68,7 @@ cc -std=c11 -Wall -Wextra -Werror -I sdk -I patch sdk/tests/test_config_compat.c
 
 Header-only cross-DSO CP code & state cave manager built directly on top of `PilotApi->cp_mem` (`read` + `patch`) without modifying `pilot.so`:
 
-- Include `pilot_cpmem_alloc.h` and a generated camera target header (e.g. `cp_target_a6700_fw200.h`) generated from `sdk/cp_targets/*.json` via `python sdk/cp_targets/gen_cp_target.py`.
+- Include `pilot_cpmem_alloc.h` and a generated camera target header (e.g. `cp_targets/cp_target_a6700_fw200.h`) generated from `sdk/cp_targets/*.json` via `python sdk/cp_targets/gen_cp_target.py`.
 - Uses intra-DSO `pthread_mutex_t`, cross-DSO `flock("/tmp_wbshd/pilot/cp_alloc.lock")`, and CAS `patch(expected -> new)` headers (`[magic='CPAL', total_size, tag, state]`) to allocate non-overlapping CP code/state blocks across independent modules.
 - When allocating in a `.rodata` code cave marked `requires_rodata_unlock`, it automatically clears the ARMv7 MMU L1 `XN` bit once at runtime on the CP side via the target's `uipc_scratch_va` + `trigger_site_va`.
 
@@ -148,7 +154,7 @@ int set_id = pm ? pm->register_cp_patch_set(pm, &pspec) : -1;
 ### Adding a new camera / firmware target
 
 1. Add a single target JSON under `sdk/targets/<model>_<fw>.json` (using `a6700_fw200.json` as template), and optionally a CP target JSON under `sdk/cp_targets/<model>_<fw>.json`.
-2. Run `python3 sdk/targets/gen_target.py` to regenerate `sdk/pilot_target_<id>.h` and `sdk/pilot_target_select.h`, and `python3 sdk/cp_targets/gen_cp_target.py sdk/cp_targets/<id>.json sdk/cp_target_<id>.h` if CP caves are used.
+2. Run `python3 sdk/targets/gen_target.py` to regenerate `sdk/targets/pilot_target_<id>.h` and `sdk/pilot_target_select.h`, and `python3 sdk/cp_targets/gen_cp_target.py sdk/cp_targets/<id>.json sdk/cp_targets/cp_target_<id>.h` if CP caves are used.
 3. `ap_appfw.pm` (and `engine_state_off` / `engine_mgr_ptr_off`) is optional: targets omitting `"pm"` or builds targeting another `-DPILOT_MODEL_*` compile cleanly with zero warnings (`-Wall -Wextra -Werror`) and `pilot_pm_hub_acquire()` safely reports `suspend_hooked = 0` / `resume_hooked = 0` via `pilot_pm_target_matches_model()` without touching A6700 offsets.
 
 # General CP Still Capture Hook Hub

@@ -33,7 +33,7 @@ typedef struct UtilsStrings {
     const char *toast_ftp_err;
 } UtilsStrings;
 
-static const UtilsStrings k_utils_strings[2] = {
+static const UtilsStrings k_utils_strings[PILOT_UI_LANG_COUNT] = {
     [PILOT_UI_LANG_EN] = {
         .opt_sd_speed      = "Bypass SD Speed Check",
         .opt_shutter_off   = "Dust Curtain",
@@ -56,6 +56,29 @@ static const UtilsStrings k_utils_strings[2] = {
         .toast_ftp_on      = "FTP: On",
         .toast_ftp_off     = "FTP: Off",
         .toast_ftp_err     = "FTP: Failed",
+    },
+    [PILOT_UI_LANG_DE] = {
+        .opt_sd_speed      = "SD-Tempo-Prüfung umgehen",
+        .opt_shutter_off   = "Staubschutz",
+        .opt_fl23          = "FL2/FL3-Looks",
+        .toast_sd_on       = "SD-Pruefung umgehen: Ein",
+        .toast_sd_off      = "SD-Pruefung umgehen: Aus",
+        .toast_sd_err      = "SD-Pruefung umgehen: Fehlgeschlagen",
+        .toast_shutter_on  = "Staubschutz: Ein",
+        .toast_shutter_off = "Staubschutz: Aus",
+        .toast_shutter_err = "Staubschutz: Fehlgeschlagen",
+        .toast_fl23_on     = "FL2/FL3-Looks: Ein",
+        .toast_fl23_off    = "FL2/FL3-Looks: Aus",
+        .toast_fl23_err    = "FL2/FL3-Looks: Fehlgeschlagen",
+        .toast_ei_on       = "Cine EI: Ein",
+        .toast_ei_off      = "Cine EI: Aus",
+        .toast_ei_err      = "Cine EI: Fehlgeschlagen",
+        .toast_exp_on      = "Flexible Belichtung: Ein",
+        .toast_exp_off     = "Flexible Belichtung: Aus",
+        .toast_exp_err     = "Flexible Belichtung: Fehlgeschlagen",
+        .toast_ftp_on      = "FTP: Ein",
+        .toast_ftp_off     = "FTP: Aus",
+        .toast_ftp_err     = "FTP: Fehlgeschlagen",
     },
     [PILOT_UI_LANG_ZH] = {
         .opt_sd_speed      = "跳过 SD 卡速检查",
@@ -85,7 +108,7 @@ static const UtilsStrings k_utils_strings[2] = {
 static inline const UtilsStrings *utils_ui_str(void)
 {
     int lang = pilot_ui_get_language();
-    return &k_utils_strings[(lang == PILOT_UI_LANG_ZH) ? PILOT_UI_LANG_ZH : PILOT_UI_LANG_EN];
+    return &k_utils_strings[(unsigned)lang < PILOT_UI_LANG_COUNT ? lang : PILOT_UI_LANG_EN];
 }
 
 static const PilotUiOptionText k_utils_texts_en[7] = {
@@ -108,8 +131,19 @@ static const PilotUiOptionText k_utils_texts_zh[7] = {
     { .label = "FTP" },
 };
 
+static const PilotUiOptionText k_utils_texts_de[7] = {
+    { .label = "SD-Tempo-Prüfung umgehen" },
+    { .label = "Staubschutz" },
+    { .label = "Look für Speicher 5 (ST)" },
+    { .label = "Look für Speicher 6 (ST)" },
+    { .label = "Cine EI" },
+    { .label = "Flexible Belichtung" },
+    { .label = "FTP" },
+};
+
 static const PilotUiLangTexts k_utils_langs[] = {
     { .language = "en", .items = k_utils_texts_en, .item_count = 7u },
+    { .language = "de", .items = k_utils_texts_de, .item_count = 7u },
     { .language = "zh", .items = k_utils_texts_zh, .item_count = 7u },
 };
 

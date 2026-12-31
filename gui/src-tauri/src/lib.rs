@@ -134,6 +134,39 @@ async fn sync_latest_pilot_dso(
 }
 
 #[tauri::command]
+async fn check_pilot_dso_update(
+    model_id: Option<String>,
+) -> Result<patcher::PilotDsoUpdateInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || patcher::check_pilot_dso_update(model_id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn fetch_global_announcement() -> Result<Option<updater::GlobalAnnouncement>, String> {
+    tauri::async_runtime::spawn_blocking(updater::fetch_global_announcement)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn fetch_release_notes(
+    repo_url: String,
+    release_tag: Option<String>,
+    releases_url: Option<String>,
+) -> Result<community::ReleaseNotesInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        community::fetch_release_notes(
+            &repo_url,
+            release_tag.as_deref(),
+            releases_url.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn fetch_community_catalog() -> CommunityCatalog {
     tauri::async_runtime::spawn_blocking(community::fetch_community_catalog)
         .await
@@ -249,6 +282,9 @@ pub fn run() {
             run_ap_action,
             run_uipc_action,
             sync_latest_pilot_dso,
+            check_pilot_dso_update,
+            fetch_global_announcement,
+            fetch_release_notes,
             fetch_community_catalog,
             fetch_filter_catalog,
             list_sd_filters,

@@ -7,7 +7,8 @@
 typedef enum {
     PILOT_LANG_EN = 0,
     PILOT_LANG_ZH = 1,
-    PILOT_LANG_COUNT = 2
+    PILOT_LANG_DE = 2,
+    PILOT_LANG_COUNT = 3
 } PilotMenuLang;
 
 typedef struct PilotMenuStrings {
@@ -37,11 +38,13 @@ typedef struct PilotMenuStrings {
 static const char *const k_pilot_lang_names[PILOT_LANG_COUNT] = {
     "English",
     "简体中文",
+    "Deutsch",
 };
 
 static const char *const k_pilot_lang_codes[PILOT_LANG_COUNT] = {
     "en",
     "zh",
+    "de",
 };
 
 static const PilotMenuStrings k_pilot_menu_strings[PILOT_LANG_COUNT] = {
@@ -67,6 +70,29 @@ static const PilotMenuStrings k_pilot_menu_strings[PILOT_LANG_COUNT] = {
         .manifest_error_desc  = "Cannot read or parse modules.json.\nOriginal file was preserved.",
         .debug_dummy_title    = "Debug Dummy Module",
         .debug_dummy_desc     = "UI-only placeholder row for\n64-module pagination testing.\nDoes not modify modules.json.",
+    },
+    [PILOT_LANG_DE] = {
+        .version_title        = "Pilot-Version",
+        .status_fmt           = "Status: %s\nPfad: %c:/pilot/%.64s",
+        .status_enabled       = "Aktiviert",
+        .status_disabled      = "Deaktiviert",
+        .no_description       = "Keine Beschreibung.",
+        .module_toggle_fmt    = "Modul: %s",
+        .toggle_on            = "Ein",
+        .toggle_off           = "Aus",
+        .module_info_switch   = "Modulinfo & Schalter",
+        .option_default       = "Option",
+        .action_default       = "Ausführen",
+        .lang_option_label    = "Sprache",
+        .busy_default         = "Verarbeitung...",
+        .prev_page            = "Vorherige Seite",
+        .next_page            = "Nächste Seite",
+        .size_error_msg       = "Max. 2 MiB je Datei, 8 MiB gesamt.",
+        .active_limit_msg     = "Max. 32 aktive Module erreicht.",
+        .manifest_error_title = "Fehler in modules.json",
+        .manifest_error_desc  = "modules.json nicht lesbar\noder ungültig.\nOriginaldatei unverändert.",
+        .debug_dummy_title    = "Testmodul",
+        .debug_dummy_desc     = "Seitentest mit 64 Modulen.\nmodules.json bleibt unverändert.",
     },
     [PILOT_LANG_ZH] = {
         .version_title        = "Pilot 版本",
@@ -103,6 +129,11 @@ static inline int pilot_menu_parse_lang(const char *val, PilotMenuLang *out)
 {
     if (!val || !out)
         return 0;
+    if ((!strncmp(val, "de", 2) && strchr(" \t\r\n", val[2]) != NULL) ||
+        (val[0] == '2' && strchr(" \t\r\n", val[1]) != NULL)) {
+        *out = PILOT_LANG_DE;
+        return 1;
+    }
     if (strncmp(val, "zh", 2) == 0 || val[0] == '1') {
         *out = PILOT_LANG_ZH;
         return 1;

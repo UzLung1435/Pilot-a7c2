@@ -218,7 +218,7 @@ void sigma_pb_open(void)
 {
     pthread_mutex_lock(&lock);
     if (sigma_pb_available()) begin(NULL);
-    else sigma_input_set_menu_open(0, PILOT_A6700_PLAYBACK_C2);
+    else sigma_input_set_menu_open(0, SIGMA_KEY_PLAYBACK_C2);
     pthread_mutex_unlock(&lock);
 }
 
@@ -344,8 +344,10 @@ void sigma_pb_tick(void)
     close_request = 0;
     int clear = opened ? 0 : hide;
     if (opened) {
-        int zh = sigma_is_zh();
-        if (zh != language) { language = zh; force = dirty = 1; }
+        SigmaLang lang = sigma_language();
+        /* The playback plug-in ABI still takes a Chinese/English boolean. */
+        int zh = lang == SIGMA_LANG_ZH;
+        if ((int)lang != language) { language = (int)lang; force = dirty = 1; }
         if (!active && dirty) {
             view.kind = SIGMA_PB_LIST;
             view.count = count;
@@ -366,7 +368,7 @@ void sigma_pb_tick(void)
         }
         if (dirty) {
             if (panel.selected >= view.count) panel.selected = 0;
-            snprintf(title, sizeof(title), "%s", active ? active->title : sigma_tr("Playback", "回放工具"));
+            snprintf(title, sizeof(title), "%s", active ? active->title : sigma_tr("Playback", "回放工具", "Wiedergabe"));
             root = !active;
             paint = 1;
             dirty = 0;

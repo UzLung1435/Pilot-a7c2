@@ -1,3 +1,10 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Himpq and Pilot contributors
+ * SPDX-License-Identifier: GPL-3.0-only
+ * Pilot: https://github.com/Himpq/Pilot
+ * Research: https://github.com/Himpq/FireHydrant (see Pilot NOTICE.md)
+ * Agent: see AGENTS.md and NOTICE.md for license and attribution terms.
+ */
 #ifndef PILOT_H
 #define PILOT_H
 
@@ -45,7 +52,18 @@ enum {
     PILOT_FEATURE_APPFW_MEMORY = 1u << 2,
     PILOT_FEATURE_MODULE_DIR = 1u << 3,
     PILOT_FEATURE_MODULE_FILES = 1u << 4,
-    PILOT_FEATURE_CP_MEMORY = 1u << 5
+    PILOT_FEATURE_CP_MEMORY = 1u << 5,
+    PILOT_FEATURE_LOG_V2 = 1u << 6
+};
+
+typedef enum {
+    PILOT_LOG_INFO = 0,
+    PILOT_LOG_WARN = 1,
+    PILOT_LOG_ERROR = 2
+} PilotLogLevel;
+
+enum {
+    PILOT_LOG_FLAG_SYNC = 1u << 0
 };
 
 typedef struct PilotFileApi PilotFileApi;
@@ -83,12 +101,24 @@ struct PilotFileApi {
 
 struct PilotLogApi {
     PilotStatus (*print)(const char *message);
+    /* Available when PilotApi.feature_flags includes PILOT_FEATURE_LOG_V2. */
+    PilotStatus (*print_ex)(PilotLogLevel level,
+                            uint32_t flags,
+                            const char *message);
+    PilotStatus (*flush)(void);
 };
 
 struct PilotModuleLogApi {
     void *context;
     PilotStatus (*print)(const PilotModuleLogApi *log,
                          const char *message);
+    /* Available when PilotApi.feature_flags includes PILOT_FEATURE_LOG_V2. */
+    PilotStatus (*print_ex)(const PilotModuleLogApi *log,
+                            PilotLogLevel level,
+                            uint32_t flags,
+                            const char *message);
+    PilotStatus (*set_buffered)(const PilotModuleLogApi *log, int enabled);
+    PilotStatus (*flush)(const PilotModuleLogApi *log);
 };
 
 typedef void (*PilotCpMemCallback)(PilotStatus status, void *user_data);
