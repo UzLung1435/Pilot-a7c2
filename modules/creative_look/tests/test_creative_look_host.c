@@ -161,6 +161,38 @@ int main(int argc, char **argv)
     cl_parse_slots("a.a7look\r\n\r\n- \n", back);
     assert(strcmp(back[0], "a.a7look") == 0 && back[1][0] == 0 && back[2][0] == 0);
 
+    /* 5) v2 schema detection + tail-window edit_native parsing. */
+    {
+        FILE *f = fopen("tests/data/CAH.a7look", "rb");
+        assert(f);
+        static uint8_t doc[200000];
+        size_t dn = fread(doc, 1, sizeof(doc), f);
+        fclose(f);
+        assert(dn > 1000);
+        assert(cl_a7look_is_v2(doc, dn) == 1);
+        /* synthetic /1 schema */
+        uint8_t *v1 = (uint8_t *)malloc(dn);
+        memcpy(v1, doc, dn);
+        uint8_t *hit = (uint8_t *)strstr((char *)v1, "-look/2");
+        assert(hit);
+        memcpy(hit, "-look/1", 7);
+        assert(cl_a7look_is_v2(v1, dn) == 0);
+        free(v1);
+        /* tail parse: window starts inside menu_icon, far from doc start */
+        const char *en = strstr((const char *)doc, "\"edit_native\"");
+        assert(en);
+        size_t en_off = (size_t)(en - (const char *)doc);
+        size_t win_off = en_off > 512u ? en_off - 512u : 0u; /* window start != '{' */
+        uint32_t ty[128];
+        int16_t tc[96];
+        int32_t tcc[8];
+        int tr = cl_parse_edit_native_tail(doc + win_off, dn - win_off, ty, tc, tcc);
+        assert(tr == 3);
+        uint32_t ref[128];
+        assert(cl_parse_gamma_y(doc, dn, ref) == 1);
+        assert(memcmp(ty, ref, sizeof(ref)) == 0);
+    }
+
     printf("test_creative_look_host: all assertions passed\n");
     return 0;
 }

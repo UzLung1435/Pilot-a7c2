@@ -38,6 +38,16 @@ int cl_parse_gamma_y(const uint8_t *buf, size_t len, uint32_t out_y[128]);
  * and cc1_direct_raw (8 signed ints). Returns 1 on success, 0 otherwise. */
 int cl_parse_native_mat_cc(const uint8_t *buf, size_t len, int16_t coeff_out[96], int32_t cc_out[8]);
 
+/* Returns 1 when the document is schema a7c2-creative-look/2 (residual grid
+ * that REQUIRES edit_native parameters), 0 otherwise (/1 or unknown). */
+int cl_a7look_is_v2(const uint8_t *buf, size_t len);
+
+/* Parse edit_native from a window that does not start at the JSON document
+ * start (e.g. the tail of a huge file). Returns bit0 = gamma parsed,
+ * bit1 = matrix/cc parsed; 3 = both. */
+int cl_parse_edit_native_tail(const uint8_t *buf, size_t len,
+                              uint32_t gamma_y[128], int16_t coeff[96], int32_t cc[8]);
+
 /* FNV-1a 32-bit (offset basis 2166136261, prime 16777619), same as six.fnv. */
 uint32_t cl_fnv1a32(const uint8_t *data, size_t len);
 

@@ -32,18 +32,21 @@ SD:/pilot/data/creativelook/a7look/
 
 ### MenuUI / SigmaUI 快捷菜单
 
-本模块在 MenuUI 注册 **7 项**（无独立「启用」开关）：
+本模块在 MenuUI 注册 **8 项**（无独立「启用」开关）：
 
 - `Custom 1` ～ `Custom 6`（中文：`自定义槽 1` ～ `自定义槽 6`）：
   - 首项为 **默认（原厂行为） / Default (stock)**，即需求中的「留空」。
   - 其余选项为目录中扫描到的 `.a7look` **文件名**（方便挑选与区分）。选中后立即生效并持久化到模块目录 `slots.txt`。
 - `重新扫描滤镜目录 / Rescan .a7look folder`：重新枚举并解析目录中的 `.a7look` 文件；已选文件若仍存在则保留选择，被删除则自动回到默认。
+- `强制刷新模块锁 / Force reset module lock`：恢复可用默认档位 `stage=2`、`mc_stage=2`，清零 `guard.txt` 的 `attempts` 并解除安全锁，写回 `config.txt` 后立即重新同步应用；已保存的 6 个槽位选择保持不变。
+
+菜单文本按相机语言解析（`en` / `zh`，与 MenuUI 的语言代码一致）；相机设为简体中文时全部菜单项显示中文。
 
 ### SigmaUI Live UI 页面
 
-SigmaUI 中另有全屏页面 **Creative Look / 创意外观滤镜**（6 槽可视化浏览与选择）：
+SigmaUI 中另有全屏页面 **Creative Look / 创意外观滤镜**（6 槽可视化浏览与选择 + 强制刷新模块锁按钮）：
 
-- 主视图：上下/导航拨盘移动高亮槽位；左/右键或值滚轮直接在当前槽切换文件；按 **OK**（或点击该行）打开该槽的滤镜文件选择子列表。
+- 主视图：6 个槽位行下方新增一行 **强制刷新模块锁** 按钮。上下/导航拨盘移动高亮行；槽位行上左/右键或值滚轮直接切换文件，按 **OK**（或点击该行）打开该槽的滤镜文件选择子列表；按钮行上按 **OK** / 点击 / 任意调值键都会执行强制刷新（重置 `stage=2`、`mc_stage=2`、`attempts=0` 并清除安全锁）。锁定时按钮与底部提示呈琥珀色，状态栏显示 `[安全锁]`。
 - 子列表视图：上下键/拨轮移动光标，顶部实时显示对应的**完整滤镜名**；按 **OK**（或点击某行）确认选择并返回；按 **BACK** 或右上角 **取消** 放弃修改。
 - 留空的槽在原生菜单里保留原厂名称与原厂外观行为。
 
@@ -60,7 +63,7 @@ SigmaUI 中另有全屏页面 **Creative Look / 创意外观滤镜**（6 槽可�
 - **暂未挂载的扩展阶段**：`/2` 文件中的 `edit_native`（完整曲线/矩阵/色度重写）与 `native_photo` 原生曲线矩阵阶段、拍摄时照片 ID（B020/SR2/B029）、回放历史图标/文字及 Lightroom DCP 自动匹配均**不写入**。原因：这些扩展依赖固件冷启动前缀装载、静态曲线表区或 Frame 元数据链，纯运行时写入难以保证物理内存寿命与缓存一致性。如果需要完整拍摄身份与回放元数据，应使用 jackZhou 的固件构建方案。
 - **运行时内存、不写分区**：本模块不写 BK4 设置分区、不改固件分区的语言资源文件（避免非原厂名称持久留在相机设置里）；选择结果只保存在模块自身目录的 `slots.txt`。相机原生「创意外观」当前槽位的选择本身属于相机原生设置。
 - **回滚与冲突保护**：
-  - 当 6 个槽全部回到「默认」时，模块会**完整卸载已安装的 AP/CP 补丁**，把修改前读到的原始字节精确写回（保留原厂或 FL23 端口原有的跳转字节，不盲目刷成 stock 字节），并清除全部 6 个 RID 标题覆盖。
+  - 当 6 个槽全部回到「默认」时，v0.4.9 起模块进入**软关闭直通**：清 header 魔数与 gamma/MC 生效标志、把 AP converter/标题/标签恢复为原厂字节并清除 RID 覆盖，CP 立即走原生路径；CP 代码 Hook 与代码洞保持驻留不再拆写（详见 v0.4.9 说明）。
   - 首次安装前做严格预检：CP hook 窗口必须匹配已知的 stock / FL23 基线，自建代码洞穴必须全零；任何未知占用都会拒绝写入并在日志输出 `CL_CONFLICT` / `CL_ABORT`，不会硬覆盖。
 - **与 `pilot_screen_color.so` 共存**：为避免与屏幕色彩模块冲突，本模块没有沿用原 `0xC2F490`/`0xC2F500` 洞穴地址，而是整体重定位到独立空闲区（helper `0xC2FB00`、checker `0xC2FC40`、D-cache wrapper `0xC2FD00`），离线反汇编测试断言与 `screen_color` 零重叠。实机共存效果仍建议首次各自单独验证后再同时开启。
 - **实机验证状态**：v0.1.0 首次实机仅「全默认不补丁」路径稳定；加载自定义滤镜路径因上述 `0x110000` 问题崩溃。v0.1.1 已针对该根因彻底重构并通过离线测试，**待重新实机验收**。另外：切换自定义槽后第一次是后台捕获并缓存网格，若画面未立即刷新，请在原生创意外观菜单里再切换一次槽位（或改动一下微调参数）触发 LUT 重传。
@@ -102,7 +105,7 @@ v0.1.0 实机测试中：首次启动（全默认）正常，但在 **Slot 1 选
 - **单网格按需缓存 + 极简 hook**：CP 常驻只存 **1 份 1215B 网格**（放在已验证、与 `screen_color` 零重叠的 UIPC 可写洞 `0xC2FB10`，代码仅 68B 位于 `0xC2FA80`，控制字在 `0xC2FB00`）。只在 `0x23D4B8` 一个点打 18 字节 `b.w` hook，激活与原生两条分支执行同一套原厂 store 指令并跳回原函数 `0x23D4CA`，不改栈/lr、不动其它 CP hook。
 - **动态装载逻辑**：后台每 150ms 读取 hook 上报的 `last_selector`（CP 当前请求的槽标记），自动把该槽选中的滤镜网格写入缓存并置 `allowed_slot`；其它未匹配请求一律走原厂行为。
 - **防启动循环熔断器（`guard.txt`）**：每次打补丁前记录 `attempts` 到模块目录 `guard.txt`；若上次打补丁后 **45 秒内相机重启**（计数器未清零），下一次开机模块**自动进入安全锁定态（只扫描文件，绝不写 CP/AP，全部槽按默认处理）**。用户在菜单里手动改一下任意槽即可解除锁定重试。因此最坏情况也只是单次重启后自动恢复，不会再卡死循环。
-- **分级只读开关 `stage`**（模块目录 `config.txt`，首次运行自动生成）：默认 `stage=2`（完整应用）；若写 `stage=0` 则只做只读预检，绝不写任何 CP/AP 字节。
+- **分级开关 `stage` 与 `mc_stage`**（仍保留在 `config.txt` 内供诊断/兼容读取）：`stage`：0=软关闭直通、1=仅网格静态、2=完整（含原生曲线/矩阵层与 AP 菜单适配）；`mc_stage`：0=关 MC（已驻留 MC hook 则 flags=0）、1=直通 hook 测试（flags=0）、2=完整覆盖。v0.4.14 起 MenuUI/SigmaUI 不再暴露这两个枚举项，而是在两个界面提供「强制刷新模块锁 / Force reset module lock」按钮，一键把 `stage`、`mc_stage`、`attempts` 重置为可用值（2/2/0）并清除安全锁。若本次开机尚未写入任何补丁，`stage=0`/安全锁定态不写任何 CP/AP 字节；一旦写入后，切换关闭只改 RAM 标志。
 - **逐步实时日志**：安装/还原的每一步都会写 `CL_STEP ...` / `CL_RESTORE_...` 日志，便于从最后一行精确定位。
 
 > **若旧版 `v0.1.0` 已在重启循环**：先用电脑把 SD 卡 `/pilot/modules/pilot_creative_look/slots.txt` 改成全空（6 个空行），或从 `/pilot/modules.json` 临时移除 `pilot_creative_look.so`，再换新版的 `pilot_creative_look.so`。
@@ -277,6 +280,133 @@ v0.4.3 不再崩溃且色相出现明显变化（棕偏绿），证明矩阵/色
    - 每次恢复后进入 20 秒冷却期，防止异常情况下密集重装。全过程有 `CL_WD_CP_LOST` / `CL_WD_CP_RECOVER` 日志。
 2. **`cl_do_sync` 入口兜底自检**：即使在看门狗触发前用户手动改了选项，`cl_do_sync` 也会在 `g_cp_code_owned=1` 但 CP 实际 hook 缺失时先走干净卸载复位再全新安装，绝不会只补主 hook 而跳过写 helper 代码（避免跳向全零代码洞）。
 
+---
+
+## v0.4.8 修复大文件 `edit_native` 解析（槽位切换概率性色彩异常的根因）
+
+**SDB 实机诊断**：用户反馈槽位间切换概率性色彩异常（现场：取景异常但按快门照片色彩正常）。抓取现场发现数据层完全自洽（6 份网格 FNV 全部匹配、RAM 与 SD 文件逐字节一致、刷新令牌已被消费、CP 以 ~1000 次/秒重建 LUT），但机内 Gamma/MC 标志与日志 mask 不一致：`mask=0x3E`（槽 2-6）而 flags=0x3C（槽 3-6）——**槽 2（hasselblad-natural.a7look）始终没有 Gamma/矩阵/色度覆盖，只有残差网格生效**。
+
+根因：该文件 24,774,525 字节，`table_base64` 在 offset 201（头部），但 `menu_icon` 内嵌约 24MB 图片把 `edit_native`（gamma_7806_y / matrix_780f_hex / cc1_direct_raw）挤到 **offset 24,767,039**（文件末尾）。模块按 `CL_MAX_A7LOOK_SIZE=512KB` 读取头部，`edit_native` 解析失败 → 该槽被排除在 Gamma/MC 之外 → 切到 Custom 2 时呈现「原生 ST 底色 + 残差网格」的混合异常色。
+
+**v0.4.8 修复：**
+1. `Fsys_Seek`（SEEK_SET=0 / SEEK_END=2）加入 Fsys 封装；新增 `cl_fsys_read_tail` 读取文件末尾 64KB。
+2. `cl_core` 新增 `cl_parse_edit_native_tail`：在任意窗口内定位 `"edit_native":` 键（校验后随 `:` 与 `{`），用 `json_skip_value` 取完整对象span，重组为合成顶层文档后复用现有解析器——现有解析函数零改动。
+3. 扫描逻辑：头部解析缺 gamma/mc 时自动尾读补解析；若 `/2` 格式（`cl_a7look_is_v2` 检测 schema）最终仍缺 `edit_native`，**整文件拒绝**（`CL_SKIP ... v2 missing usable edit_native`），绝不应用「只有残差网格」的混合态；`/1` 纯网格文件不受影响。
+4. 验证：宿主测试新增 v2 识别与尾部解析用例（尾部窗口从 menu_icon 中间开始、不以 `{` 开头也能解析且与全文档解析逐字节一致）；实机重启后 `CL_MC_OK table_mask=0x3E mc_mask=0x3E`、机内 flags `00 01 01 01 01 01`（槽 2-6 全启用），hasselblad 槽位的 Gamma/矩阵/色度全部生效。
+
+## v0.4.14 移除 Stage/MC Stage 界面控件，改为「强制刷新模块锁」按钮 + 菜单项汉化修复
+
+- **为什么改**：v0.4.9 引入的 `stage` / `mc_stage` 枚举项与 SigmaUI 两行控件会暴露内部诊断档位，安全锁触发后用户还可能误把 `stage` 调成 0/1 而以为模块损坏。v0.4.14 将两个界面里的 `Stage` / `MC Stage` 控件全部移除：
+  - **MenuUI**：选项回到 8 项（`Custom 1..6` + 重新扫描 + **强制刷新模块锁 / Force reset module lock**），第 8 项为 ACTION。
+  - **SigmaUI Live 页面**：主视图改为 6 个槽位行 + 一行 **强制刷新模块锁** 按钮；聚焦按钮后按 `OK`、触控点击、方向键或值拨轮都会执行刷新。状态栏不再显示 `stage=`/`mc=`，锁定时显示 `[安全锁]` 与琥珀色提示。
+  - **强制刷新语义**（`cl_force_refresh_lock()`）：`stage=2`、`mc_stage=2`、`guard.attempts=0`、清除 `g_guard_lockout`；同时写回 `config.txt` 与 `guard.txt` 并触发应用；不会清空已保存的槽位选择。
+  - **槽位改选不再自动清锁**：安全锁只能通过强制刷新按钮解除（避免选一下滤镜就绕过熔断器保护）；45 秒稳定运行后的自动清零逻辑保留。
+- **菜单项汉化修复**：`PilotUiLangTexts.language` 之前误写为 `"zh-CN"`，而 MenuUI 的语言代码是 `"zh"`（`strcmp` 精确匹配），导致中文相机实际回退到 `en_texts` 显示英文。已改为 `"zh"`，并补齐 8 个菜单项的中文标签/动作文本（含「强制刷新模块锁 / 重置」）；`on_lang_change` 同时刷新模块描述与选项指针。
+- **测试**：宿主核心测试 + 运行时集成测试更新并通过（强制刷新按钮经 MenuUI 回调、SigmaUI OK / 触控 / 拨轮均验证 `stage=2 mc_stage=2 attempts=0` 与解锁；槽位改选不清锁；渲染探针验证中文按钮绘制且旧 Stage/mc_stage 控件不再出现；语言表断言 `"en"`/`"zh"` 与中文标签）。`verify_tables.py`、`verify_roundtrip.py` 通过；AArch64 交叉编译通过。
+
+---
+
+## v0.4.13 根因定案：CP flash 里的旧 UIPC v4 handler 与新核心协议不匹配
+
+v0.4.12 的 `trace.log` 显示 `CL_UIPC_OK handler=30787e28 branch=b0f3cbb1`（CP handler 在！），但仍在`CL_P helper wr off=0 n=32` 的第一次 `cp->patch()` 内崩。进一步比对仓库历史与相机 CP 备份确认：
+
+- 相机 CP flash 里仍是 **2026-11-30 旧构建的 884 B handler**（`git 11ae550/e002034/f694857`，前 16 B `30787e28 04d008b1 00f0a2b9 00f09ab9`，`STATUS_VA=0xC64220`、`SELF_END=0xC64240`）。
+- 当前 `pilot.so` 核心（2026-12-17 `5ebbb4f` 之后重建，`PILOT_CP_UIPC_STAT_VA=0xC64230`、`PILOT_CP_SELF_END=0xC64250`）轮询的是 **新状态槽 `0xC64230`**（新 900 B handler 前 16 B `30787e28 04d008b1 00f0aab9 00f0a2b9`）。
+- 后果链条：核心发 v4 20 B 探针 → 旧 handler 把 ACK 写到旧槽 `0xC64220` → 核心在 `0xC64230` 永远读不到 → 核心判定 v4 不可用，退回 **v3 20 B 字写入** → 旧 handler 的 v3 应用路径把 `length - 8 = 12`（而不是 `ent_len = 6 + sz`）传给 `run_entries`，apply 完第一个 entry 后还剩 2 B `< PATCH_V4_ENT(6)` → **提前 `return PATCH_BAD_LENGTH`，跳过恢复 DACR / 重新开中断的尾部** → CP 永久停在 IRQ 屏蔽 + manager 模式 → 相机在第一笔 `cp->patch()` 内当场死机。这正是 `5ebbb4f` 提交说明里 "CP handler: v3 uses ent_len and restores IRQ/DACR on malformed length" 修掉的旧 bug。
+- 时间线吻合：12-31 11:41 之前的成功运行用的是旧核心（备份 `41968 B`，12-17 01:18，轮询旧槽 `0xC64220`，与旧 handler 匹配）；核心更新到 `59792 B` 新构建后（轮询 `0xC64230`）所有版本模块都在同一位置崩。
+
+**修复（按顺序）：重新刷写 CP 固件 UIPC v4 补丁到当前 900 B handler。**
+1. `python tools/pilot.py flash cp-check --map ./targets/a7c2/patch.json --transport-root ./patch --state-dir ./build/device-state`
+   —— 旧 884 B handler 在 900 B 零窗口内既非 baseline 也非新 target，预计显示 `corrupt_windows`。
+2. 按提示先恢复原厂窗口：`python tools/pilot.py flash cp-repair-restore --map ./targets/a7c2/patch.json --transport-root ./patch --state-dir ./build/device-state --yes`
+3. 再安装新补丁：`python tools/pilot.py flash cp-install --map ./targets/a7c2/patch.json --transport-root ./patch --state-dir ./build/device-state --yes`
+4. 完全断电（拔电池 ≥10 秒）后开机，`cp-check` 应显示 `patched`；`module.log` 应出现 `CL_UIPC_OK handler=30787e28 branch=b0f3cbb1`（不再有 `CL_UIPC_OLD`）。然后选槽即可正常安装 Creative Look。
+
+**v0.4.13 模块侧防护：** `cl_cp_uipc_verify()` 改为读取 16 B handler 头，识别旧 884 B 构建并打 `CL_UIPC_OLD … (CP flash handler outdated vs pilot core; refusing CP writes — re-flash CP UIPC v4)`，直接拒绝任何 `cp->patch()`（`CL_PF state … uipc=OLD`，状态提示 `CP UIPC handler outdated (re-flash CP)`），保证没重刷 CP 之前不再把相机打崩。宿主测试新增「旧 handler 拒写」用例。
+
+---
+
+## v0.4.12 修复：先校验 CP 侧 UIPC v4 处理器存在，缺失时拒绝写入（`trace.log` 精确锁定）
+
+v0.4.11 实机 `trace.log` 逐行定位（连续 4 次开机）：`CL_PF state code=zero hdr=zero win_ours=0x0`（CP 侧确实全新原厂）→ `CL_P helper probe va=0xC2FA80 len=256`（PCIDMA 读成功）→ **`CL_P helper wr off=0 n=32` 后在第一次 `cp->patch()` 内崩溃**。即使首写拆成 32 B / 46 B UIPC 消息也必崩，说明与负载长度、helper 内容、栈均无关：问题出在 `cp_mem->patch()` 发出的第一条 UIPC v4 消息本身（`cp_mem` 走 CP 侧 OSAL 消息路由 0x90030001，需 CP flash 常驻的 UIPC v4 处理器）。
+
+CP 侧 UIPC v4 能力来自 **CP flash 持久补丁**（Pilot「UIPC v4」刷写步骤，`targets/a7c2/patch.json` → `cp.patch`）：
+- `receiver-hook`：VA `0x004B3B0A` 处 `b.w 0xC63EA4`（`b0 f3 cb b1`）
+- `uipc-v4-handler`：VA `0x00C63EA4` 起 900 B handler（前 8 字节 `30 78 7e 28 04 d0 08 b1`）
+
+该补丁在 `cpapp-b.bin`（CP 固件）里，**不在 `appFw.so` / `pilot.so` 里**；如果相机 CP flash 被还原/更新/恢复了原厂，或此前只在别的机/别的固件状态上刷过，CP RAM 就没有 handler。这时模块发出的 `0x7E` 消息落入原生 CP 消息分发器，CP 当场硬故障 → 下一次开机 `guard.txt` 熔断。
+
+**v0.4.12 改动：**
+1. 新增 `cl_cp_uipc_verify()`：用 PCIDMA 只读检查 `0xC63EA4`（8 B 签名）与 `0x4B3B0A`（4 B 分支），成功一次即缓存；`CL_INIT` 与 `CL_PF state` 都会打印 `uipc=ok|MISSING`。
+2. `cl_cp_patch()` 内前置该检查：**handler 签名不匹配时绝不调用 `cp->patch()`**（不会发任何 0x7E 消息），直接返回失败；预检提前报 `CL_UIPC_MISSING handler=… branch=…` + `CL_CONFLICT CP UIPC v4 handler not present`，安装中止且状态提示「CP UIPC v4 missing (re-flash CP)」。相机不再因模块写入而崩溃。
+3. 宿主测试夹具加入 handler 签名，新增用例「缺失 handler 时零 CP 写入且 `CONFLICT`，恢复签名后正常安装」。
+
+**处置**：若 `trace.log`/`module.log` 出现 `CL_UIPC_MISSING`（或 `CL_INIT … uipc=0`），说明相机的 CP 固件 UIPC v4 补丁已不在，需要用 Pilot 工具对 A7C II 重新执行 CP 刷写（`flash cp-check` → `flash cp-install`，`--map targets/a7c2/patch.json`，状态目录沿用 `build/device-state`，`--transport-root ./patch`），成功后彻底断电（拔电池 ≥ 10 秒）再开机。刷写会备份原始 `cpapp-b.bin` 并可 `cp-restore` 还原。
+
+---
+
+## v0.4.11 精确同步追踪 + 首次代码洞分块写入 + 线程栈固定（崩溃定位版）
+
+v0.4.10 实机复测仍在 `CL_GUARD attempt=1 recorded before write` 后立即停机。设备主日志开头显示 `log_buf=on`，说明本机核心已含 Log v2（`PILOT_FEATURE_LOG_V2`），`mlog->set_buffered(0)` 生效，因此 `module.log` 确实是在 `CL_GUARD` 之后、下一条日志之前（即首次 `cl_cp_patch_confirm` helper/checker 写入）中断。为一次性拿到精确语句并同时排除栈/ABI 隐患，v0.4.11：
+
+1. **独立同步追踪 `trace.log`**：`cl_log()` 在原有主日志 + `module.log` 之外，再通过 `api->file->append_bytes` 把每行写入模块目录 `trace.log`（每次写入 `flush_file`），完全摆脱 `mlog` 语义影响；`CL_INIT` 新增 `logv2=` / `sb=` 报告核心 Log v2 位与 `pm_mlog_set_buffered` 返回码（改用带 `PILOT_FEATURE_LOG_V2` 检查的 `pm_mlog_set_buffered`，避免旧核心结构越界）。
+2. **逐调用 `CL_P ...` 步骤标记**：首次安装每个 CP/AP 写入点前打标签——`helper/checker probe/wr off=/verify/done`、`grid slot=`、`hdr_publish`、`gamma_enter/selector_pair/flags`、`hook idx=`、`refresh_stub/call`、`mc_code/mc_hook`、`ap_conv/ap_label`，并记录 `CL_PF state code=zero|partial|ours hdr= ours|zero win_ours=`，可区分「全新原厂 CP」与「上次残留」。
+3. **helper/checker 首次写入按 32B 分块**分多条 UIPC 发（代码洞尚未被执行，分块安全），既缩小单条 UIPC v4 消息长度（268B → 46B），也让 trace 精确到第几块。
+4. **worker 线程显式 384 KiB 栈**：`cl_do_sync` 帧 6.5 KB + 核心 `pilot_cp_mem_patch_impl`/`cp_code_patch_locked` 各 8 KB 栈数组约 24 KB，不再依赖未知的默认线程栈（失败时回退默认属性）。
+5. 预检代码洞接受「本模块自身代码的前缀部分写入」（`cl_bytes_subset_of_block`），避免分块写入中途崩后留下半写块被误判为外来占用。
+
+> 定位方法：复现后查看 `A:/pilot/modules/pilot_creative_look/trace.log`，最后一行即精确到具体调用。
+
+---
+
+## v0.4.10 修复首次安装时 gamma 指针撕裂导致的相机崩溃（实机日志定位）
+
+**现象**：用户在 Boot 2（`stage=2 mc_stage=2`、`mask=0` 软关闭后）于 Slot 1 选择 `NC.a7look` 触发首次安装，主/模块日志都停在 `CL_GUARD attempt=1 recorded before write` 后相机卡死无响应（之后无新开机日志，`guard.txt=1`）。历史 `work_v048c.log` 中同样出现过多处同位置崩溃（包括一次 `mask=0x3E` 多槽安装），说明是间歇性竞态而非单槽/某滤镜文件的数据问题。
+
+**根因**：`cl_install_gamma_override()` 把原生 gamma 表指针从 `0x01209480` 改到自定义表 `0x00D01E80`，需要改写 13 个**正在被 CP 持续执行**的原生指令窗口（5 组 `movw/movt` + 3 个 `cmp r0,#0x32 → #0x3e` 边界）。旧实现按「先下发 5 个 `movw`、再下发 5 个 `movt`」分多次 UIPC 调用，两次之间指针保持撕裂值 **`0x01201E80`**（旧高 16 位 + 新低 16 位）横跨多次 UIPC 往返（毫秒级）；CP 只要在这段时间执行一次 gamma 查表就会解引用非法表中的垃圾指针并崩溃。开机自动安装时 CP 往往还没开始查表所以多数成功，用户手动在实时取景/菜单中安装时暴露概率大幅升高。
+
+**v0.4.10 修复：**
+1. 新增 `cl_patch_gt_ptr_pair()`：把每组 `movw`/`movt`（跨度 8–14 字节，中间原样字节保留）放进**同一次 `cp_mem->patch` 调用**里整段写入，把撕裂窗口从多次 UIPC 往返压缩到同一条 UIPC 消息内部；逐对处理完后再写 3 个 `cmp` 边界窗口，最后才发布 `CL_GFLAGS` 与挂接调用点。
+2. `pilot_module_init()` 中调用 `mlog->set_buffered(mlog, 0)` 关闭 `module.log` 的 2048 字节缓冲（此前最多丢 1 秒日志，无法看到崩溃前精确步骤）；今后若仍有异常，`module.log` 会精确停在崩溃前最后一步。
+3. 宿主故障注入测试新增断言：每组 `movw/movt` 必须由同一次 CP patch 调用覆盖两处窗口，不允许出现单独的 `movt` patch 调用；安装后 13 个 gamma 窗口字节逐一校验。当前故障注入用例 **654 个**（384 clean reject + 78 模糊写后报错 + 192 CP 持续断线）全部通过。
+
+---
+
+## Pilot SDK 迁移 + 驻留 Hook / 软关闭直通 + 相机端 Stage 调节（v0.4.9 起，离线验证完成，实机待验收）
+
+在保留已实机验证的**固定 CP 洞地址、Hook 窗口布局与 tail `edit_native` 解析**不变的前提下（v0.4.10 为最新，含上述 gamma 指针撕裂修复），完成 Pilot SDK 迁移，并针对「安全模式触发后相机端改不回来」与「运行中拆 Hook / 卸载容易卡死」的反馈做了两项行为调整（版本号 `0.4.9`，替代旧版运行中卸载逻辑；上方历史版本章节中的“完整卸载/字节恢复”描述仅对应旧版实现）：
+
+### 1. 不再在运行中 uninstall：软关闭直通（CP Hook 驻留 RAM）
+- 本模块全部是 RAM 注入，不刷写 flash：彻底恢复 CP 代码与洞字节的时机是**相机重启（CP RAM 从 flash 重新加载）**；拔卡只是让下次启动不再加载模块。因此运行中反复把多核 CP 正在取指的 Hook 窗口拆回、把代码洞清零，本身反而增加竞态与失败残留风险。
+- v0.4.9 用 `cl_soft_disable_runtime()` 取代旧的 `cl_uninstall_runtime()` 拆洞流程：
+  - **绝不改写或清零任何 CP 代码 Hook 窗口和代码洞**。一旦安装，4 个主 CP 窗口（`0x23D4B8`、`0x42B172`、`0x42B298`、`0x23D8C8`）以及 gamma selector、MC wrapper、refresh stub 代码洞在本次开机内保持驻留；再次启用时确认代码块完整就 **0 次代码窗口重写**。
+  - 关闭只写三处很小的数据标志：`CL_DATA_VA` 的 32B header 中前 4B 魔数清 0（helper 调 checker 因 magic 不符直接返回原生网格路径）、`CL_GFLAGS_VA` 生效标志字节 0..5 清 0（保留 `'GCUR'` 标记；selector 将自定义 selector 映射回 ST 行 0、原生 selector 经 `0x240832` 回原模式表）、`CL_MC_FLAGS_VA` 标志字节 0..5 清 0（保留 `'MCUR'`；wrapper 直通）。
+  - AP 侧（converter / title / map / 6 个 label RID）位于 Linux `appFw.so` 进程内存，用 `mprotect + memcpy` 恢复为 `g_ap_orig` 中的原厂字节并清 RID 字符串覆盖；AP 恢复原字节后相机不会再发出 `0xF9..0xFE` 自定义 selector，配合 header magic=0 使 helper 与 bridge（`checker+0x60`）都走原生分支。
+  - 任何安装/热更新中途失败都只做上述软关闭直通，不再尝试拆 hook 或清洞；下一次同步通过 `cl_cp_patch_confirm()` 幂等补齐/校验代码块、子层窗口和表格数据（已匹配的字节一律跳过），无需重启相机即可自愈。
+- **唯一的内存复位例外**：CP 热重启（看门狗确认主 Hook 与 helper 代码消失，或 `cl_do_sync` 检测到已驻留标记但 Hook 不在且非本次中断部分写入）时，CP RAM 已经由相机从 flash 恢复为初始状态；模块此时只恢复 AP 字节并清空软件所有权标记，不做多余清零写，随后重新安装。
+
+### 2. 相机端直接调 `stage` / `mc_stage`，安全锁后可自救
+- **MenuUI**：新增 2 个枚举项（总数从 7 项变为 9 项：`Custom 1..6` + `重新扫描` + `Stage` + `MC Stage`），中英双语标签与选项；SigmaUI 快捷菜单会自动包含这两个枚举项。
+- **SigmaUI Live UI 页面**：主页在 6 个槽位行下方新增可聚焦的 **Stage 阶段** 与 **MC 阶段（mc_stage）** 两行（上下/拨轮导航，左右键/拨轮值调值，`OK` 或点击循环切换；点槽位行仍弹出文件选择器）。页面顶部状态栏显示当前 `stage`/`mc_stage`/`mask` 及直通/已挂载状态，锁定时底部琥珀色提示如何解锁。
+- **清锁与持久化**：无论从 MenuUI 还是 SigmaUI 改 `stage`/`mc_stage`（或改任意槽位），都会立即清除 `g_guard_lockout`、把 `guard.txt` 写回 `attempts=0`、把新 `stage/mc_stage/table_grid` 写回 `config.txt`（带说明注释）、同步 MenuUI 选项值并触发 450ms 防抖应用。
+- **不再因锁清除你的选择**：触发安全锁或切到 `stage=0` 不再把 `g_sel` 清零（启动加载、手动 Rescan 也保留槽位选择）；解除锁定并把 `stage` 调回 `2` 后，原先选择的 6 个滤镜直接恢复。
+
+### 3. SDK 与错误处理基础
+- `pilot_sdk_bind_cp` + `sdk/cp_targets/a7c2_fw201.json`（生成头 `cp_target_a7c2_fw201.h`）绑定；init 校验 `PilotApi` ABI 与 target model。`PM_CP_HAS`/`PM_FILE_HAS` 检查 `struct_size` 与函数指针；所有 `cl_cp_read_chunk()` 调用检查返回值。配置使用 `g_sdk->config` schema 与 `pm_config_write`；仅 `PILOT_STATUS_NOT_FOUND` 写默认配置；损坏/读失败的 `guard.txt` 进入安全锁（fail-safe），读 `config.txt` 出错不覆盖原文件。
+
+### 4. 离线验证（实机尚未刷写）
+- `tests/run_host.sh`：核心解析测试（含 v0.4.8 尾读）+ Linux 下自动执行 `tests/run_runtime_host.sh`。
+- `tests/test_creative_look_runtime_host.c`（直接编译真实 `pilot_creative_look.c`）：
+  - 验证软关闭前后除 `header magic(4B) / gamma flags(16B) / MC flags(16B)` 外整片 CP RAM **0 字节变化**（代码洞与 Hook 窗口完全不动），重启用 **0 次 Hook 重写**；永久禁止写 Hook 窗口也不影响软关闭成功。
+  - **654 个注入故障点**（384 单点 clean reject + 78 模糊“写后报错”patch + 192 CP 持续断线点）：注入后始终满足「任一 Hook 指向的代码洞字节完整」，故障清除后一次 `cl_soft_disable_runtime` 即进入完整直通，再跑一次 `cl_do_sync` **无需重启自愈为可用安装**。测试过程中抓出并修复了三处自愈边界（部分代码洞续写、被误判为 Flash 重载、MC 部分代码洞 fresh 预检误判）。此外为保护非 FL23 的纯原厂 CP：安装 gamma selector 前会验证 `0x240832` 确为 FL23 的 `NOP…bx lr` 跳板，否则拒绝挂载 `gsel`（`0x42B172` 不会指向它），此时安全软关闭也不会触发跳入非跳板地址。
+  - MenuUI 回调与 SigmaUI 真实 `on_event`（方向键、OK、拨轮、触控）改 `stage`/`mc_stage` 清安全锁并写回 `config.txt`/`guard.txt`；`on_render` 验证两个新控件均在 640×480 屏幕坐标内绘制；CP RAM Flash 重载后通过 sync 与看门狗双路径恢复。
+- `tests/verify_tables.py`（capstone，Python 3.10 下通过）；`tests/verify_roundtrip.py` 在真实原厂/设备 CP 镜像与 ELF `PT_LOAD` 映射的 `appFw.a7c2.so` 上验证 preflight pre-image 与「软关闭只改 3 处标志区、AP 字节精确回原厂」。
+- `build.sh` AArch64 交叉编译、ELF/TEXTREL/导出符号/`GLIBC_2.17` 与 release meta 检查通过。
+
 ## 7. 许可与署名
+
+## 7. 许可与署名
+
+本模块目录未附带单独的 `LICENSE` 文件，按 `modules/AGENTS.md` 适用 Pilot 仓库根目录 [LICENSE](../../LICENSE)（**GPL-3.0-only**；独立可加载模块仅通过公开 Pilot ABI 交互时适用第 7 条 Module ABI Exception）。本模块基于 **Pilot**（Himpq 与 Pilot contributors，<https://github.com/Himpq/Pilot>）框架与公开 SDK 开发，固件研究记录参考 **FireHydrant**（<https://github.com/Himpq/FireHydrant>）；原始模块作者 Ez-0.7Ev，上游研究与项目致谢见根目录 `NOTICE.md`。
 
 运行时转换模板、CP helper/checker 布局与 5×9×9 int7 格式参考并移植自 **JackZhou16 / a7c2-tools**（[PolyForm Noncommercial 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0)），署名见 Pilot 根目录 `NOTICE.md`。`.a7look` 滤镜文件版权归各自作者所有，请遵守对应资源库的分发条款。

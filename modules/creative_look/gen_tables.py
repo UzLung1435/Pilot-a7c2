@@ -377,6 +377,8 @@ def build_refresh_stub():
     )
     # Use two-pass simple label assembler via keystone label resolution not needed: compute offsets directly
     # Layout explicitly with fixed 4-byte width instructions except cmp/beq handled with absolute hex
+
+
     lines = [
         'push {r0,r1}',  # 2B -> +0x00
         f'movw ip,#{CL_REFRESH_TOKEN_VA & 0xFFFF}', f'movt ip,#{CL_REFRESH_TOKEN_VA >> 16}',  # 4+4
@@ -601,6 +603,123 @@ def main():
     rblk, r_before4, r_new4 = build_refresh_stub()
     (mc_block, mc_mb4, mc_mn4, mc_pb8, mc_pn8, mc_sb8, mc_sn8,
      mc_mw_va, mc_pw_va, mc_sw_va, mc_tp_va, mc_ts_va) = build_mc_layer()
+
+    # ------------------------------------------------------------------
+    # v0.5.0 SDK refactor: relocation-table emission (byte outputs unchanged).
+    # The five CP code regions are packed into ONE relocatable blob; section
+    # contents are byte-identical to the fixed-cave build. Every branch whose
+    # target lies outside the moved code range is re-encoded at runtime from
+    # its (site, old_target) record; movw/movt constants pointing into moved
+    # data ranges are rewritten from the runtime-allocated addresses.
+    # ------------------------------------------------------------------
+    CL_RT_MOVED = [
+        (CL_HELPER_VA, 0x100),
+        (CL_CHECKER_VA, 0xA0),
+        (CL_GSEL_VA, 64),
+        (CL_MC_CODE_VA, CL_MC_CODE_SPAN),
+        (CL_REFRESH_STUB_VA, len(rblk)),
+        (CL_DATA_VA, 7322),
+        (CL_GT_NEW_VA, 0x2FE0),
+        (CL_MC_FLAGS_VA, 0x1980),
+        (0x1268B40, 64),
+    ]
+
+    def cl_moved(va):
+        return any(lo <= va < lo + ln for lo, ln in CL_RT_MOVED)
+
+    cl_relocs = []  # (at_va, kind, old_value)
+
+    def cl_scan_code(name, base, code, is_site):
+        insns = list(md.disasm(code, base))
+        assert sum(i.size for i in insns) == len(code), f'undecodable {name}'
+        last_movw = {}
+        for ins in insns:
+            mn = ins.mnemonic
+            if mn == 'movw':
+                rd = reg_num(ins.op_str.split(',')[0].strip())
+                h1, h2 = struct.unpack_from('<HH', code, ins.address - base)
+                last_movw[rd] = (ins.address, read_mov_imm(h1, h2))
+            elif mn == 'movt':
+                rd = reg_num(ins.op_str.split(',')[0].strip())
+                if rd in last_movw:
+                    at, lo = last_movw.pop(rd)
+                    h1, h2 = struct.unpack_from('<HH', code, ins.address - base)
+                    full = (read_mov_imm(h1, h2) << 16) | lo
+                    if cl_moved(full):
+                        cl_relocs.append((at, 'C32', full))
+            elif mn in BRANCH_MNEMONICS:
+                toks = [t for t in ins.op_str.replace(',', ' ').split() if t.startswith('#')]
+                if not toks:
+                    continue
+                tgt = int(toks[-1].lstrip('#'), 16)
+                if is_site:
+                    if cl_moved(tgt):
+                        assert mn in ('bl', 'b.w'), (name, hex(ins.address), mn)
+                        cl_relocs.append((ins.address, 'BL' if mn == 'bl' else 'BW', tgt))
+                else:
+                    if cl_moved(tgt):
+                        continue  # intra-blob relative branch: encoding survives the move
+                    assert mn in ('bl', 'b.w'), (name, hex(ins.address), mn, hex(tgt))
+                    cl_relocs.append((ins.address, 'BL' if mn == 'bl' else 'BW', tgt))
+
+    # Pack sections contiguously (drop MC trailing padding) into one blob.
+    mc_used = len(mc_block.rstrip(b'\x00'))
+    mc_used = (mc_used + 3) & ~3
+    cl_gsel_len = 0
+    for _i in md.disasm(gsel_block, CL_GSEL_VA):
+        if _i.mnemonic in ('lsls', 'udf', 'mov') and _i.bytes == b'\x00\x00':
+            break
+        cl_gsel_len = _i.address - CL_GSEL_VA + _i.size
+    cl_gsel_len = (cl_gsel_len + 3) & ~3
+    assert 8 <= cl_gsel_len <= 64, cl_gsel_len
+    cl_sections = [
+        (CL_HELPER_VA, helper_new),           # 254B code
+        (CL_CHECKER_VA, checker_new),         # 154B code
+        (CL_GSEL_VA, gsel_block[:cl_gsel_len]),
+        (CL_MC_CODE_VA, mc_block[:mc_used]),
+        (CL_REFRESH_STUB_VA, rblk),
+    ]
+    cl_blob = bytearray()
+    cl_section_rows = []
+    for old_va, code in cl_sections:
+        off = len(cl_blob)
+        pad = (-len(code)) % 4
+        cl_section_rows.append((old_va, off, len(code) + pad))
+        cl_blob.extend(code)
+        cl_blob.extend(b'\x00' * pad)
+    assert len(cl_blob) <= 1360, len(cl_blob)
+
+    for name, base, code, is_site in (
+            ('helper', CL_HELPER_VA, helper_new, False),
+            ('checker', CL_CHECKER_VA, checker_new, False),
+            ('gsel', CL_GSEL_VA, gsel_block[:64], False),
+            ('mc', CL_MC_CODE_VA, mc_block[:mc_used], False),
+            ('refresh', CL_REFRESH_STUB_VA, rblk, False),
+            ('hook48', CL_HOOK_SITE_VA, hook48_new, True),
+            ('bridge', 0x23D8C8, win_23d8c8_new, True),
+            ('g172', 0x42B172, win_42b172_new, True),
+            ('g298', 0x42B298, win_42b298_new, True),
+            ('mcmat', 0x75036C, mc_mn4, True),
+            ('mcprim', 0x7512E4, mc_pn8, True),
+            ('mcsec', 0x75163C, mc_sn8, True),
+            ('refresh_call', CL_REFRESH_CALL_VA, r_new4, True)):
+        cl_scan_code(name, base, code, is_site)
+
+    # The 10 gamma movw/movt windows are single-halfword rewrites of the
+    # gamma table base: record each with its current encoding.
+    for va, blob_off, ln in gt_meta:
+        if ln != 4:
+            continue  # cmp #62 windows: fixed bytes, no relocation
+        h1, h2 = struct.unpack_from('<HH', gt_blob, blob_off)
+        imm = read_mov_imm(h1, h2)
+        kind = 'MOVT' if (h1 & 0xFBF0) == 0xF2C0 else 'MOVW'
+        expect = (CL_GT_NEW_VA >> 16) if kind == 'MOVT' else (CL_GT_NEW_VA & 0xFFFF)
+        assert imm == expect, (hex(va), kind, hex(imm))
+        cl_relocs.append((va, kind, CL_GT_NEW_VA))
+
+    assert cl_relocs, 'no relocations found?!'
+    print('cl relocs: %d entries; packed blob = %d B' % (len(cl_relocs), len(cl_blob)))
+
     lines = [
         '/* Auto-generated by gen_tables.py (v0.2.0 full runtime-v1 engine). Do not edit. */',
         '#ifndef CREATIVE_LOOK_TABLES_H',
@@ -680,6 +799,30 @@ def main():
         c_array('k_cl_refresh_stub_block', rblk),
         c_array('k_cl_refresh_call_before4', r_before4),
         c_array('k_cl_refresh_call_new4', r_new4),
+        f'#define CL_RT_BLOB_LEN          {len(cl_blob)}u',
+        '#define CL_RT_KIND_BL           0u',
+        '#define CL_RT_KIND_BW           1u',
+        '#define CL_RT_KIND_C32          2u',
+        '#define CL_RT_KIND_MOVW         3u',
+        '#define CL_RT_KIND_MOVT         4u',
+        f'#define CL_RT_DATA_SIX_OLD      0x{CL_DATA_VA:08X}u',
+        '#define CL_RT_DATA_SIX_SPAN     7322u',
+        f'#define CL_RT_DATA_GAMMA_OLD    0x{CL_GT_NEW_VA:08X}u',
+        '#define CL_RT_DATA_GAMMA_SPAN   0x2FE0u',
+        f'#define CL_RT_DATA_MC_OLD       0x{CL_MC_FLAGS_VA:08X}u',
+        '#define CL_RT_DATA_MC_SPAN      0x1980u',
+        f'#define CL_RT_DATA_DIAG_OLD     0x{CL_MC_DIAG_VA:08X}u',
+        '#define CL_RT_DATA_DIAG_SPAN    64u',
+        c_array('k_cl_rt_blob', bytes(cl_blob)),
+        'static const struct { uint32_t old_va; uint16_t off; uint16_t len; } k_cl_rt_sections[] = {',
+        *[f'    {{ 0x{va:08X}u, {off}u, {ln}u }},' for va, off, ln in cl_section_rows],
+        '};',
+        'static const struct { uint32_t at; uint16_t kind; uint32_t old_val; } k_cl_rt_relocs[] = {',
+        *[('    { 0x%08Xu, %uu, 0x%08Xu },' % (at, {'BL': 0, 'BW': 1, 'C32': 2, 'MOVW': 3, 'MOVT': 4}[kind], old))
+          for at, kind, old in cl_relocs],
+        '};',
+        f'#define CL_RT_RELOC_COUNT {len(cl_relocs)}u',
+        f'#define CL_RT_SECTION_COUNT {len(cl_section_rows)}u',
         'static const uint32_t k_cl_gt_patch_meta[13][3] = {',
         *[f'    {{ 0x{va:08X}u, {off}u, {ln}u }},' for va, off, ln in gt_meta],
         '};',

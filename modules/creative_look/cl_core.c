@@ -1,6 +1,7 @@
 #include "cl_core.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static void cl_set_err(char *err, size_t cap, const char *msg)
@@ -542,6 +543,70 @@ int cl_parse_native_mat_cc(const uint8_t *buf, size_t len, int16_t coeff_out[96]
         }
     }
     return 1;
+}
+
+
+static const char cl_en_key[] = "\"edit_native\"";
+
+int cl_a7look_is_v2(const uint8_t *buf, size_t len)
+{
+    JsonSpan sp;
+    if (!buf || len == 0u || !json_find_key(buf, len, "schema", &sp))
+        return 0;
+    const uint8_t *v = buf + sp.start;
+    size_t n = sp.end - sp.start;
+    for (size_t i = 0; i + 7u <= n; ++i)
+        if (v[i] == '-' && memcmp(v + i, "-look/2", 7u) == 0)
+            return 1;
+    return 0;
+}
+
+int cl_parse_edit_native_tail(const uint8_t *buf, size_t len,
+                              uint32_t gamma_y[128], int16_t coeff[96], int32_t cc[8])
+{
+    if (!buf || len < 16u)
+        return 0;
+    size_t klen = sizeof(cl_en_key) - 1u;
+    size_t vstart = (size_t)-1;
+    for (size_t i = 0; i + klen <= len; ++i) {
+        if (memcmp(buf + i, cl_en_key, klen) != 0)
+            continue;
+        size_t j = i + klen;
+        while (j < len && (buf[j] == ' ' || buf[j] == '\t' || buf[j] == '\r' || buf[j] == '\n'))
+            ++j;
+        if (j >= len || buf[j] != ':')
+            continue; /* literal hit inside some string value, not a key */
+        ++j;
+        while (j < len && (buf[j] == ' ' || buf[j] == '\t' || buf[j] == '\r' || buf[j] == '\n'))
+            ++j;
+        if (j < len && buf[j] == '{') {
+            vstart = j;
+            break;
+        }
+    }
+    if (vstart == (size_t)-1)
+        return 0;
+    size_t vend = json_skip_value(buf, len, vstart);
+    if (vend == SIZE_MAX || vend <= vstart)
+        return 0;
+    size_t obj_len = vend - vstart;
+    uint8_t *scratch = (uint8_t *)malloc(obj_len + 32u);
+    if (!scratch)
+        return 0;
+    size_t off = 0u;
+    scratch[off++] = '{';
+    memcpy(scratch + off, "\"edit_native\":", 14u);
+    off += 14u;
+    memcpy(scratch + off, buf + vstart, obj_len);
+    off += obj_len;
+    scratch[off++] = '}';
+    int r = 0;
+    if (cl_parse_gamma_y(scratch, off, gamma_y))
+        r |= 1;
+    if (cl_parse_native_mat_cc(scratch, off, coeff, cc))
+        r |= 2;
+    free(scratch);
+    return r;
 }
 
 int cl_parse_a7look(const uint8_t *buf, size_t len,

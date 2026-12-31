@@ -1,9 +1,11 @@
 /* SigmaUI full-screen Live UI page for the Creative Look module.
  *
- * Included at the end of pilot_creative_look.c.  Six slot rows; OK opens a
- * file-picker sub-list drawn and driven by this module (cursor / scroll / touch
- * are self-contained), because SigmaUI's navigate_page() routes key events to
- * page->on_event when page->controls is NULL.
+ * Included at the end of pilot_creative_look.c.  Six slot rows plus a
+ * "Force reset module lock" button row (restores stage=2 / mc_stage=2 /
+ * attempts=0 and clears guard lockout); OK opens a file-picker sub-list drawn
+ * and driven by this module (cursor / scroll / touch are self-contained),
+ * because SigmaUI's navigate_page() routes key events to page->on_event when
+ * page->controls is NULL.
  *
  * Also note: the six MenuUI enum options automatically appear in SigmaUI's
  * quick menu picker; this page is an additional visual browser.
@@ -12,8 +14,10 @@
 enum {
     CL_PAGE_X = SIGMA_CONTENT_X + 12,
     CL_PAGE_W = SIGMA_CONTENT_W - 24,
-    CL_MAIN_TOP = 126,
-    CL_MAIN_ROW_H = 50,
+    CL_ROW_FORCE_RESET = CL_SLOTS,
+    CL_MAIN_ROWS = CL_SLOTS + 1, /* 6 slots + force reset module lock button */
+    CL_MAIN_TOP = 112,
+    CL_MAIN_ROW_H = 38,
     CL_LIST_TOP = 142,
     CL_LIST_ROW_H = 42,
     CL_LIST_VIS = 6
@@ -61,11 +65,18 @@ static void cl_step_slot_value(int slot, int step)
     cl_set_slot_choice(slot, next);
 }
 
+static void cl_page_step_focused(int step)
+{
+    if (step == 0 || g_cl_page_focus < 0 || g_cl_page_focus >= CL_SLOTS)
+        return;
+    cl_step_slot_value(g_cl_page_focus, step);
+}
+
 static void cl_page_on_enter(void *user)
 {
     (void)user;
     g_cl_list_mode = 0;
-    if (g_cl_page_focus < 0 || g_cl_page_focus >= CL_SLOTS)
+    if (g_cl_page_focus < 0 || g_cl_page_focus >= CL_MAIN_ROWS)
         g_cl_page_focus = 0;
     sigma_ui_request_redraw(CL_PAGE_ID);
 }
@@ -165,30 +176,41 @@ static int cl_page_on_event(const SigmaUiEvent *ev, void *user)
         }
     }
 
-    /* Main six-slot view */
+    /* Main view: 6 slot rows + Force Reset Module Lock button */
     switch (ev->action) {
     case SIGMA_UI_ACT_UP:
     case SIGMA_UI_ACT_DOWN:
     case SIGMA_UI_ACT_DIAL_NAV:
         if (step != 0)
-            g_cl_page_focus = wrap_int(g_cl_page_focus + step, 0, CL_SLOTS);
+            g_cl_page_focus = wrap_int(g_cl_page_focus + step, 0, CL_MAIN_ROWS);
         return 1;
     case SIGMA_UI_ACT_DIAL_VAL:
-        if (ev->delta > 0) cl_step_slot_value(g_cl_page_focus, 1);
-        else if (ev->delta < 0) cl_step_slot_value(g_cl_page_focus, -1);
+        if (g_cl_page_focus >= CL_SLOTS) {
+            cl_force_refresh_lock();
+        } else if (ev->delta > 0) {
+            cl_page_step_focused(1);
+        } else if (ev->delta < 0) {
+            cl_page_step_focused(-1);
+        }
         return 1;
     case SIGMA_UI_ACT_LEFT:
-        cl_step_slot_value(g_cl_page_focus, -1);
+        if (g_cl_page_focus >= CL_SLOTS) cl_force_refresh_lock();
+        else cl_page_step_focused(-1);
         return 1;
     case SIGMA_UI_ACT_RIGHT:
-        cl_step_slot_value(g_cl_page_focus, 1);
+        if (g_cl_page_focus >= CL_SLOTS) cl_force_refresh_lock();
+        else cl_page_step_focused(1);
         return 1;
     case SIGMA_UI_ACT_OK:
-        g_cl_list_slot = g_cl_page_focus;
-        g_cl_list_cursor = cl_slot_selected_value(g_cl_list_slot);
-        g_cl_list_scroll = 0;
-        cl_list_clamp_cursor();
-        g_cl_list_mode = 1;
+        if (g_cl_page_focus < CL_SLOTS) {
+            g_cl_list_slot = g_cl_page_focus;
+            g_cl_list_cursor = cl_slot_selected_value(g_cl_list_slot);
+            g_cl_list_scroll = 0;
+            cl_list_clamp_cursor();
+            g_cl_list_mode = 1;
+        } else {
+            cl_force_refresh_lock(); /* button: clear stage/mc_stage/attempts + lockout */
+        }
         return 1;
     case SIGMA_UI_ACT_MENU:
     case SIGMA_UI_ACT_BACK:
@@ -197,15 +219,19 @@ static int cl_page_on_event(const SigmaUiEvent *ev, void *user)
     case SIGMA_UI_ACT_TOUCH_DOWN: {
         int x = ev->x, y = ev->y;
         if (x >= CL_PAGE_X && x < CL_PAGE_X + CL_PAGE_W &&
-            y >= CL_MAIN_TOP && y < CL_MAIN_TOP + CL_SLOTS * CL_MAIN_ROW_H) {
+            y >= CL_MAIN_TOP && y < CL_MAIN_TOP + CL_MAIN_ROWS * CL_MAIN_ROW_H) {
             int row = (y - CL_MAIN_TOP) / CL_MAIN_ROW_H;
-            if (row >= 0 && row < CL_SLOTS) {
+            if (row >= 0 && row < CL_MAIN_ROWS) {
                 g_cl_page_focus = row;
-                g_cl_list_slot = row;
-                g_cl_list_cursor = cl_slot_selected_value(row);
-                g_cl_list_scroll = 0;
-                cl_list_clamp_cursor();
-                g_cl_list_mode = 1;
+                if (row < CL_SLOTS) {
+                    g_cl_list_slot = row;
+                    g_cl_list_cursor = cl_slot_selected_value(row);
+                    g_cl_list_scroll = 0;
+                    cl_list_clamp_cursor();
+                    g_cl_list_mode = 1;
+                } else {
+                    cl_force_refresh_lock(); /* tap button */
+                }
             }
         }
         return 1;
@@ -228,54 +254,72 @@ static void cl_page_render(const SigmaUiDrawCtx *ctx, const SigmaUiDrawOps *draw
 
     pthread_mutex_lock(&g_lock);
     int installed = g_installed;
+    int lockout = g_guard_lockout;
     uint32_t mask = g_applied_mask;
     size_t nfiles = g_file_count;
-    const char *note = g_status_note;
-    int cp_status = g_cp_status;
-    snprintf(sub, sizeof(sub), "mask=0x%02X  files=%zu  %s%s%s",
-             (unsigned)mask, nfiles, note,
-             cp_status < 0 ? "  err=" : "", cp_status < 0 ? "cp" : "");
-    (void)cp_status;
     pthread_mutex_unlock(&g_lock);
 
     draw->fill_rect(ctx, ctx->x, ctx->y, ctx->w, ctx->h, 0xFF14171Cu);
 
     if (!g_cl_list_mode) {
-        snprintf(line, sizeof(line), "%s  |  %s",
-                 lang == PILOT_UI_LANG_ZH ? "创意外观滤镜" : "Creative Look Filters",
-                 installed ? (lang == PILOT_UI_LANG_ZH ? "已挂载自定义槽" : "Custom active")
-                           : (lang == PILOT_UI_LANG_ZH ? "全部默认（原厂）" : "All default"));
-        draw->draw_text(ctx, CL_PAGE_X, 72, line, SIGMA_UI_FONT_24, 0xEEF2F8u);
-        draw->draw_text(ctx, CL_PAGE_X, 100, sub, SIGMA_UI_FONT_12B, 0x9AA6B4u);
+        draw->draw_text(ctx, CL_PAGE_X, 68,
+                        lang == PILOT_UI_LANG_ZH ? "创意外观滤镜" : "Creative Look Filters",
+                        SIGMA_UI_FONT_24, 0xEEF2F8u);
+        const char *state = installed ? (lang == PILOT_UI_LANG_ZH ? "已挂载" : "active")
+                                      : (lang == PILOT_UI_LANG_ZH ? "直通原厂" : "pass-through");
+        snprintf(sub, sizeof(sub), "mask=0x%02X  files=%zu  %s%s",
+                 (unsigned)mask, nfiles, state,
+                 lockout ? (lang == PILOT_UI_LANG_ZH ? "  [安全锁]" : "  [LOCKED]") : "");
+        draw->draw_text(ctx, CL_PAGE_X, 94, sub, SIGMA_UI_FONT_12B,
+                        lockout ? 0xFFC070u : (installed ? 0x8ED0FFu : 0x9AA6B4u));
 
-        for (int i = 0; i < CL_SLOTS; ++i) {
+        for (int i = 0; i < CL_MAIN_ROWS; ++i) {
             int y = CL_MAIN_TOP + i * CL_MAIN_ROW_H;
-            int val = cl_slot_selected_value(i);
             draw->fill_rect(ctx, CL_PAGE_X, y, CL_PAGE_W, CL_MAIN_ROW_H - 4,
                             i == g_cl_page_focus ? 0xFF2A3A5Au : 0xFF1D232Eu);
-            draw->draw_text(ctx, CL_PAGE_X + 12, y + 22, ui->slot_labels[i],
-                            SIGMA_UI_FONT_18, 0xB8C4D6u);
-
-            const char *opt_text = (val <= 0) ? ui->default_choice : g_files[val - 1].file_name;
-            draw->draw_text(ctx, CL_PAGE_X + 126, y + 22, opt_text,
-                            SIGMA_UI_FONT_18, 0xFFFFFFu);
-
-            if (val > 0) {
-                snprintf(line, sizeof(line), "滤镜: %s", g_files[val - 1].filter_name);
-                draw->draw_text(ctx, CL_PAGE_X + 126, y + 40, line,
-                                SIGMA_UI_FONT_12B, 0x8ED0FFu);
+            if (i < CL_SLOTS) {
+                int val = cl_slot_selected_value(i);
+                draw->draw_text(ctx, CL_PAGE_X + 10, y + 22, ui->slot_labels[i],
+                                SIGMA_UI_FONT_18, 0xB8C4D6u);
+                const char *opt_text = (val <= 0) ? ui->default_choice : g_files[val - 1].file_name;
+                draw->draw_text(ctx, CL_PAGE_X + 116, y + 22, opt_text,
+                                SIGMA_UI_FONT_18, 0xFFFFFFu);
+            } else {
+                draw->draw_text(ctx, CL_PAGE_X + 10, y + 22, ui->force_reset_label,
+                                SIGMA_UI_FONT_18, lockout ? 0xFFC070u : 0x9FD3A8u);
+                draw->draw_text(ctx, CL_PAGE_X + CL_PAGE_W - 84, y + 22,
+                                ui->force_reset_action, SIGMA_UI_FONT_18, 0x9FD3A8u);
             }
-            draw->fill_rect(ctx, CL_PAGE_X, y + CL_MAIN_ROW_H - 4, CL_PAGE_W, 1, 0xFF343F50u);
         }
 
-        draw->draw_text(ctx, CL_PAGE_X, 438,
+        if (lockout) {
+            draw->draw_text(ctx, CL_PAGE_X, 428,
+                            lang == PILOT_UI_LANG_ZH
+                                ? "安全锁中：选中「强制刷新模块锁」按 OK 解锁"
+                                : "Locked: select Force reset module lock and press OK",
+                            SIGMA_UI_FONT_12B, 0xFFC070u);
+        } else if (g_cl_page_focus < CL_SLOTS) {
+            int fv = cl_slot_selected_value(g_cl_page_focus);
+            if (fv > 0)
+                snprintf(line, sizeof(line), "%s: %s",
+                         lang == PILOT_UI_LANG_ZH ? "滤镜" : "Filter",
+                         g_files[fv - 1].filter_name);
+            else
+                snprintf(line, sizeof(line), "%s", lang == PILOT_UI_LANG_ZH
+                         ? "该槽为默认：保持原厂外观与标题" : "Default: stock look and title");
+            draw->draw_text(ctx, CL_PAGE_X, 428, line, SIGMA_UI_FONT_12B, 0x8ED0FFu);
+        } else {
+            draw->draw_text(ctx, CL_PAGE_X, 428,
+                            lang == PILOT_UI_LANG_ZH
+                                ? "强制刷新：stage=2、mc_stage=2、attempts=0 并清除安全锁"
+                                : "Force refresh: stage=2, mc_stage=2, attempts=0, clear lockout",
+                            SIGMA_UI_FONT_12B, 0x8ED0FFu);
+        }
+        draw->draw_text(ctx, CL_PAGE_X, 454,
                         lang == PILOT_UI_LANG_ZH
-                            ? "OK/点击 选文件   左右键/滚轮 切换   BACK 返回"
-                            : "OK: choose file   L/R: step   BACK: exit",
-                        SIGMA_UI_FONT_18, 0x9FD3A8u);
-        draw->draw_text(ctx, CL_PAGE_X, 462,
-                        "SD:/pilot/data/creativelook/a7look/",
-                        SIGMA_UI_FONT_12B, 0x7F8B9Bu);
+                            ? "OK/点击: 选文件或重置锁  左右/拨轮: 调值  BACK: 返回"
+                            : "OK/Tap: file/reset   L/R/Dial: adjust   BACK: exit",
+                        SIGMA_UI_FONT_12B, 0x9FD3A8u);
         return;
     }
 
